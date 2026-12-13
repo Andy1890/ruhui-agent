@@ -72,6 +72,30 @@
         }
       }
     },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bridge": {
+          "description": "推迟工具过多时，上下文只放 tool_search、tool_describe 和 tool_call。项目配置只能把阈值改小。",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxCount": {
+              "description": "推迟工具数量超过这个值时启用工具桥。默认 40。",
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxSchemaPercent": {
+              "description": "推迟工具的 schema 估计超过上下文窗口的这个百分比时启用工具桥。默认 10。",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        }
+      }
+    },
     "mcpServers": {
       "type": "object",
       "additionalProperties": {

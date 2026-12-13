@@ -12,6 +12,7 @@ const schemaKeywords = new Set([
   "enum",
   "const",
   "minimum",
+  "maximum",
   "minLength",
   "pattern",
   "items",
@@ -116,6 +117,9 @@ function validateNode(schema, value, pointer) {
     }
     if (schema.minimum !== undefined && value < schema.minimum) {
       errors.push(`${pointer} 必须大于或等于 ${schema.minimum}`);
+    }
+    if (schema.maximum !== undefined && value > schema.maximum) {
+      errors.push(`${pointer} 必须小于或等于 ${schema.maximum}`);
     }
   }
   return errors;

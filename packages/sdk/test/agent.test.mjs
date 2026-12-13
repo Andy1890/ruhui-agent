@@ -232,6 +232,57 @@ test("allow_session 覆盖同一哈希，allow_once 只放行一次", async () =
   }
 });
 
+test("超过数量阈值后可以用工具桥检索，写入仍按真实工具询问", async () => {
+  const fixture = stage();
+  try {
+    fs.mkdirSync(fixture.home, { recursive: true });
+    fs.writeFileSync(path.join(fixture.home, "config.json"), `${JSON.stringify({ tools: { bridge: { maxCount: 1 } } })}\n`);
+    const events = [];
+    for await (const event of new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "plan",
+      script: [
+        { type: "tool", callId: "call_find", name: "tool_search", arguments: { query: "read_file" } },
+        { type: "tool", callId: "call_schema", name: "tool_describe", arguments: { name: "read_file" } },
+        { type: "text", text: "找到了。" },
+      ],
+    }).stream("找读取工具")) {
+      events.push(event);
+    }
+    const search = events.find((event) => event.type === "tool.finished" && event.callId === "call_find");
+    const described = events.find((event) => event.type === "tool.finished" && event.callId === "call_schema");
+    const foundText = search.result.content.map((block) => block.text).join("\n");
+    const schemaText = described.result.content.map((block) => block.text).join("\n");
+    assert.match(foundText, /^read_file\n/);
+    assert.equal(foundText.includes("\"type\""), false);
+    assert.match(schemaText, /"path"/);
+    const completed = events.find((event) => event.type === "turn.completed");
+    assert.equal(completed.text, "找到了。");
+
+    const asked = [];
+    const waiting = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      script: [
+        { type: "tool", callId: "call_bridge_write", name: "tool_call", arguments: { name: "write_file", arguments: { path: "summary.md", content: "桥" } } },
+        { type: "text", text: "不应到达" },
+      ],
+    }).stream("经桥写入");
+    for await (const event of waiting) {
+      asked.push(event);
+    }
+    const approval = asked.find((event) => event.type === "approval.requested");
+    assert.equal(approval.name, "write_file");
+    assert.equal(approval.permission, "write");
+    assert.equal(asked.some((event) => event.type === "tool.started"), false);
+    assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 function readEvents(home, sessionId) {
   return fs.readFileSync(path.join(home, "sessions", sessionId, "rollout.jsonl"), "utf8")
     .split("\n")

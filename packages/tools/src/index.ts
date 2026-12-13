@@ -2,7 +2,8 @@ export const packageName = "pub.rh.agent.tools";
 
 export { commandDangerHint } from "./command.js";
 export { decideToolPolicy, mergeMode, type PolicyContext, type PolicyDecision, type PolicyRule } from "./policy.js";
-export { closestToolName, findRegisteredTool, phase0Tools, resolveToolName, type RegisteredTool, type ToolConcurrency, type ToolPermission } from "./registry.js";
+export { closestAmong, closestToolName, findRegisteredTool, phase0Tools, resolveToolName, type RegisteredTool, type ToolConcurrency, type ToolPermission } from "./registry.js";
+export { bridgeSearchLimit, bridgeTools, createBridgeHandlers, defaultBridgeLimits, describeDeferredTool, mergeBridgeLimits, presentTools, resolveDeferredCall, schemaTokenEstimate, searchDeferredTools, visibleTools, type BridgeLimits } from "./bridge.js";
 export { commandSandboxBackend, createCommandHandlers, type CommandOutput, type CommandRequest, type CommandRunner } from "./command.js";
 export { contentRevision, createFileHandlers, type FileTurn, type WorkspaceFiles } from "./files.js";
 export { createPlanHandlers, type PlanState, type PlanStep } from "./plan.js";

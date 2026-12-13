@@ -133,11 +133,17 @@ export function findRegisteredTool(name: string, catalog: readonly RegisteredToo
 }
 
 export function closestToolName(name: string, catalog: readonly RegisteredTool[] = []): string {
+  return closestAmong(name, [...phase0Tools, ...catalog]);
+}
+
+export function closestAmong(name: string, tools: readonly { name: string }[]): string {
+  if (tools.length === 0) {
+    return "";
+  }
   const target = normalizeName(name);
-  const pool = [...phase0Tools, ...catalog];
-  let best = pool[0].name;
+  let best = tools[0].name;
   let bestDistance = Number.POSITIVE_INFINITY;
-  for (const tool of pool) {
+  for (const tool of tools) {
     const distance = editDistance(target, tool.name);
     if (distance < bestDistance || (distance === bestDistance && tool.name < best)) {
       best = tool.name;

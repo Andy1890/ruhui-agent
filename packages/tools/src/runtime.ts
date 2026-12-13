@@ -1,6 +1,7 @@
 import type { ToolResult } from "pub.rh.agent.core";
+import { bridgeTools, resolveDeferredCall } from "./bridge.js";
 import { decideToolPolicy, type PolicyGrant, type PolicyRule } from "./policy.js";
-import { closestToolName, findRegisteredTool, type RegisteredTool } from "./registry.js";
+import { closestToolName, findRegisteredTool, phase0Tools, type RegisteredTool } from "./registry.js";
 import { schemaProblems } from "./schema.js";
 
 export type ToolHandler = (call: {
@@ -35,23 +36,31 @@ export async function executeToolBatch(input: {
   grants?: readonly PolicyGrant[];
   stopBeforeHandler?: boolean;
   catalog?: readonly RegisteredTool[];
+  authorized?: readonly string[];
 }): Promise<ToolCallOutcome[]> {
   const catalog = input.catalog ?? [];
-  const planned = input.calls.map((call) => ({ call, tool: findRegisteredTool(call.name, catalog) }));
+  const registry = [...phase0Tools, ...catalog];
+  const lookup = [...catalog, ...bridgeTools];
+  const planned = input.calls.map((call) => {
+    const resolved = resolveDeferredCall(call, registry, input.authorized);
+    if (!resolved.ok) {
+      return { call, tool: null as RegisteredTool | null, blocked: resolved.hint };
+    }
+    return { call: resolved.call, tool: findRegisteredTool(resolved.call.name, lookup), blocked: null as string | null };
+  });
   const serial = planned.some((item) => item.tool?.concurrency === "serial");
   if (!serial) {
-    return Promise.all(planned.map((item) => runCall(item.call, item.tool, { ...input, catalog })));
+    return Promise.all(planned.map((item) => runCall(item, { ...input, catalog })));
   }
   const outcomes: ToolCallOutcome[] = [];
   for (const item of planned) {
-    outcomes.push(await runCall(item.call, item.tool, { ...input, catalog }));
+    outcomes.push(await runCall(item, { ...input, catalog }));
   }
   return outcomes;
 }
 
 async function runCall(
-  call: ToolCallInput,
-  tool: RegisteredTool | null,
+  planned: { call: ToolCallInput; tool: RegisteredTool | null; blocked: string | null },
   input: {
     mode: string;
     handlers: Partial<Record<string, ToolHandler>>;
@@ -63,6 +72,11 @@ async function runCall(
     catalog?: readonly RegisteredTool[];
   },
 ): Promise<ToolCallOutcome> {
+  const call = planned.call;
+  const tool = planned.tool;
+  if (planned.blocked) {
+    return outcome(call.callId, call.name, allow, errorResult(planned.blocked), false);
+  }
   if (!tool) {
     const hint = `未知工具 ${call.name}。最接近的已注册名称是 ${closestToolName(call.name, input.catalog ?? [])}。调用未执行。`;
     return outcome(call.callId, call.name, allow, errorResult(hint), false);

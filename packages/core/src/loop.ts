@@ -317,7 +317,7 @@ export async function runLoop(input: {
           }
           return finish("approval_denied", 3, hint, "approval_denied", false);
         }
-        grant = { tool: call.name, hash: classified.approval.hash, decision: answer.decision };
+        grant = { tool: classified.approval.name, hash: classified.approval.hash, decision: answer.decision };
       } else if (classified.kind === "deny") {
         prepared = classified.result;
       }

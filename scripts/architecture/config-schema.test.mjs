@@ -68,6 +68,19 @@ test("MCP 服务器可以写 stdio 或 http，权限不能写成 write", () => {
   assert.match(sse[0], /transport/);
 });
 
+test("工具桥阈值只能是正整数，百分比不能超过 100", () => {
+  assert.deepEqual(validateConfig(schema, {
+    ...valid,
+    tools: { bridge: { maxCount: 40, maxSchemaPercent: 10 } },
+  }), []);
+  const zero = validateConfig(schema, { ...valid, tools: { bridge: { maxCount: 0 } } });
+  assert.equal(zero.length, 1);
+  assert.match(zero[0], /maxCount/);
+  const wide = validateConfig(schema, { ...valid, tools: { bridge: { maxSchemaPercent: 101 } } });
+  assert.equal(wide.length, 1);
+  assert.match(wide[0], /maxSchemaPercent/);
+});
+
 test("apiKeyEnv 不能写成路径", () => {
   const errors = validateConfig(schema, {
     ...valid,

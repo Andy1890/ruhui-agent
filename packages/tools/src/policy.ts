@@ -37,7 +37,16 @@ const modeRank: Record<SessionMode, number> = {
   full: 3,
 };
 
-const planAllowed = new Set(["read_file", "list_dir", "search_files", "update_plan", "ask_user"]);
+const planAllowed = new Set([
+  "read_file",
+  "list_dir",
+  "search_files",
+  "update_plan",
+  "ask_user",
+  "tool_search",
+  "tool_describe",
+  "tool_call",
+]);
 const modeText = "模式必须是 plan、default、workspace-write 或 full。";
 
 export function mergeMode(input: {

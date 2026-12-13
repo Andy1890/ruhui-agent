@@ -12,7 +12,7 @@ import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
 import { containPath, sandboxBackend } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
 import { connectHub } from "../mcp/hub-node.mjs";
-import { createPlanHandlers, executeToolBatch, findRegisteredTool, mergeMode, phase0Tools } from "../tools/dist/index.js";
+import { bridgeTools, createBridgeHandlers, createPlanHandlers, executeToolBatch, findRegisteredTool, mergeBridgeLimits, mergeMode, phase0Tools, presentTools, resolveDeferredCall } from "../tools/dist/index.js";
 import { nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
 import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
@@ -117,6 +117,7 @@ async function runTask(command, io) {
       stdout: io.stdout,
       catalog: hub.tools,
       callMcp: hub.call.bind(hub),
+      bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
     });
     return withWarnings(rendered, hub.warnings);
   } finally {
@@ -188,6 +189,7 @@ async function resumeTask(command, io) {
         stdout: io.stdout,
         catalog: hub.tools,
         callMcp: hub.call.bind(hub),
+        bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
       });
       return withWarnings(rendered, hub.warnings);
     } finally {
@@ -240,18 +242,19 @@ async function executeTurn(input) {
         cwd: input.workspace,
         source: input.io.source,
       }).files,
-      tools: [...phase0Tools, ...(input.catalog ?? [])].map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        schema: JSON.stringify(tool.inputSchema),
-      })),
+      tools: presentTools([...phase0Tools, ...(input.catalog ?? [])], {
+        contextWindow: input.provider.profile.contextWindow,
+        maxCount: input.bridgeLimits?.maxCount ?? 40,
+        maxSchemaPercent: input.bridgeLimits?.maxSchemaPercent ?? 10,
+        authorized: input.authorized,
+      }).tools,
       budget: input.budget.maxToolCalls === undefined ? undefined : { toolCalls: 0, maxToolCalls: input.budget.maxToolCalls },
       userText: input.task,
     });
     const result = await runLoop({
       turn: turn.value,
       provider: input.provider,
-      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp),
+      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized),
       rollout: rollout.handle,
       signal: input.io.signal,
       now: timestamp,
@@ -537,6 +540,7 @@ async function runObserved(options, task, onEvent) {
     onEvent,
     catalog: hub.tools,
     callMcp: hub.call.bind(hub),
+    bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
   });
   if (rendered.stderr) {
     throw new Error(rendered.stderr.trim());
@@ -629,32 +633,47 @@ function approvalRequest(call, hash, catalog) {
   };
 }
 
-function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, callMcp) {
+function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, callMcp, authorized) {
   const plan = { steps: [] };
   const files = nodeFileTools(workspace);
   const commands = nodeCommandTools(workspace);
-  const handlers = { ...files.handlers, ...commands.handlers, ...createPlanHandlers({ plan }), ...mcpHandlers(catalog, callMcp) };
+  const registered = [...phase0Tools, ...catalog];
+  const handlers = {
+    ...files.handlers,
+    ...commands.handlers,
+    ...createPlanHandlers({ plan }),
+    ...mcpHandlers(catalog, callMcp),
+    ...createBridgeHandlers({ tools: registered, authorized }),
+  };
+  const lookup = [...catalog, ...bridgeTools];
   const look = nodePathLook();
   const resolve = (requested) => containPath(workspace, requested, look);
   const keys = new Set(priorKeys);
   const grants = sessionGrants.map((grant) => ({ ...grant }));
   const abortAfter = typeof env.RUHUI_ABORT_AFTER === "string" ? env.RUHUI_ABORT_AFTER : "";
   const hashOf = (call) => approvalHash(call.name, call.arguments);
+  const subjectOf = (call) => resolveDeferredCall(call, registered, authorized);
   return {
     classify(call) {
-      const hash = hashOf(call);
+      const resolved = subjectOf(call);
+      if (!resolved.ok) {
+        return { kind: "deny", result: bridgeError(resolved.hint) };
+      }
+      const subject = resolved.call;
+      const hash = hashOf(subject);
       return executeToolBatch({
-        calls: [call],
+        calls: [subject],
         mode,
         handlers,
         resolve,
         hash,
         grants,
-        catalog,
+        catalog: lookup,
+        authorized,
         stopBeforeHandler: true,
       }).then(([outcome]) => {
         if (outcome.policy.decision === "ask") {
-          return { kind: "ask", approval: approvalRequest(call, hash, catalog) };
+          return { kind: "ask", approval: approvalRequest(subject, hash, lookup) };
         }
         if (outcome.policy.decision === "deny") {
           return { kind: "deny", result: outcome.result };
@@ -663,26 +682,36 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, c
       });
     },
     async execute(call, signal, grant) {
-      const target = writeTarget(call.arguments);
-      if (target !== "" && keys.has(`${call.name}\n${target}`)) {
-        return skippedWriteResult(call.name, target);
+      const resolved = subjectOf(call);
+      if (!resolved.ok) {
+        return bridgeError(resolved.hint);
+      }
+      const subject = resolved.call;
+      const target = writeTarget(subject.arguments);
+      if (target !== "" && keys.has(`${subject.name}\n${target}`)) {
+        return skippedWriteResult(subject.name, target);
       }
       rememberGrant(grants, grant);
       const [outcome] = await executeToolBatch({
-        calls: [call],
+        calls: [subject],
         mode,
         handlers,
         resolve,
-        hash: hashOf(call),
-        grants: grantsFor(grants, call, grant),
-        catalog,
+        hash: hashOf(subject),
+        grants: grantsFor(grants, subject, grant),
+        catalog: lookup,
+        authorized,
       });
-      if (abortAfter !== "" && call.name === abortAfter && outcome.result.status === "ok") {
+      if (abortAfter !== "" && (call.name === abortAfter || subject.name === abortAfter) && outcome.result.status === "ok") {
         signal.aborted = true;
       }
       return outcome.result;
     },
   };
+}
+
+function bridgeError(hint) {
+  return { status: "error", content: [{ type: "text", text: hint }], artifacts: [], sideEffects: [], correctiveHint: hint };
 }
 
 function mcpHandlers(catalog, callMcp) {
