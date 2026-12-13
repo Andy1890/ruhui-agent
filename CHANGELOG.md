@@ -26,3 +26,4 @@
 - P1-6：推迟工具超过 40 个，或 schema 估计超过上下文窗口的 10% 时，上下文只放 `tool_search`、`tool_describe`、`tool_call`。检索是 BM25 加精确名称，不调用模型。项目配置只能把阈值改小。
 - P1-7：`when: always` 的技能正文和 `apply: always` 的规则计入 32 KiB。`when: model` 只常驻名称、描述和路径。路径规则在匹配文件被读取或写入时注入。技能不能免审批。提议在接受之前只留在临时文件。
 - P1-8：Hook 只运行本地命令。`PreToolUse` 可以拒绝或改写参数，改写后重新过 schema 和策略，不能改工具名，也不能代替审批。安全钩子没有写明超时时，超时按拒绝。`SubagentStart` 和 `SubagentStop` 不触发。
+- P1-9：项目 `MEMORY.md` 不超过 200 行时全文注入上下文；超过则不注入正文，`memory` 工具要求先合并。写入只追加，索引更新必须带主题路径。用户主题只放在 `~/.ruhui/memory/user/`，不进项目目录。

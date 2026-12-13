@@ -1,3 +1,5 @@
+import type { MemoryIndex } from "./memory.js";
+import { presentMemory } from "./memory.js";
 import type { ModelProfile } from "./model.js";
 import { utf8ByteLength } from "./tool-result.js";
 
@@ -76,6 +78,7 @@ export function assembleContext(input: {
   always?: readonly InstructionFile[];
   skillIndex?: readonly SkillIndexEntry[];
   ruleIndex?: readonly RuleIndexEntry[];
+  memory?: MemoryIndex;
   tools: readonly ContextTool[];
   plan?: readonly ContextPlanStep[];
   budget?: { toolCalls?: number; maxToolCalls?: number };
@@ -109,6 +112,12 @@ export function assembleContext(input: {
       const match = rule.apply === "path" && rule.paths.length > 0 ? `\n  匹配 ${rule.paths.join("、")}` : "";
       return `${rule.name}：${rule.description}\n  生效 ${rule.apply}\n  路径 ${rule.path}${match}`;
     }).join("\n")}`);
+  }
+  if (input.memory) {
+    const memory = presentMemory(input.memory);
+    if (memory) {
+      parts.push(memory);
+    }
   }
   if (input.tools.length > 0) {
     parts.push(`工具：\n${input.tools.map((tool) => `${tool.name}：${tool.description}\n${tool.schema}`).join("\n")}`);

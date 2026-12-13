@@ -509,6 +509,100 @@ test("会话钩子按事件运行，用户拒绝优先于项目允许", async ()
   }
 });
 
+test("项目记忆注入上下文，用户记忆不进项目目录，超限不注入正文", async () => {
+  const fixture = stage();
+  fs.mkdirSync(path.join(fixture.workspace, ".ruhui", "memory", "project"), { recursive: true });
+  fs.mkdirSync(fixture.home, { recursive: true });
+  fs.writeFileSync(path.join(fixture.workspace, ".ruhui", "memory", "MEMORY.md"), "- 发布日 → .ruhui/memory/project/decisions.md\n");
+  fs.writeFileSync(path.join(fixture.workspace, ".ruhui", "memory", "project", "decisions.md"), "发布日是 2026-12-01\n");
+  try {
+    let system = "";
+    const read = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "plan",
+      inspectContext(text) {
+        system = text;
+      },
+      script: [
+        { type: "tool", callId: "call_mem", name: "memory", arguments: { action: "read", topic: "decisions" } },
+        { type: "text", text: "记住了。" },
+      ],
+    }).run("读记忆");
+    assert.equal(read.exitCode, 0);
+    assert.equal(system.includes("长期记忆："), true);
+    assert.equal(system.includes("发布日 → .ruhui/memory/project/decisions.md"), true);
+    assert.equal(system.includes("发布日是 2026-12-01"), false);
+    assert.equal(system.includes("rollout.jsonl"), false);
+
+    const wrote = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "workspace-write",
+      script: [
+        {
+          type: "tool",
+          callId: "call_user",
+          name: "memory",
+          arguments: {
+            action: "append",
+            scope: "user",
+            topic: "prefs",
+            text: "喜欢简短答复",
+            indexEntry: "- 偏好 → memory/user/prefs.md",
+          },
+        },
+        { type: "text", text: "已记下。" },
+      ],
+    }).run("记偏好");
+    assert.equal(wrote.exitCode, 0);
+    assert.equal(fs.readFileSync(path.join(fixture.home, "memory", "user", "prefs.md"), "utf8").includes("喜欢简短答复"), true);
+    assert.equal(fs.existsSync(path.join(fixture.workspace, ".ruhui", "memory", "user")), false);
+
+    const asked = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      script: [{
+        type: "tool",
+        callId: "call_ask",
+        name: "memory",
+        arguments: {
+          action: "append",
+          topic: "decisions",
+          text: "预算上限 2 万元",
+          indexEntry: "- 预算 → .ruhui/memory/project/decisions.md",
+        },
+      }],
+    }).run("记预算");
+    assert.equal(asked.status, "waiting_approval");
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, ".ruhui", "memory", "project", "decisions.md"), "utf8").includes("预算上限"), false);
+
+    const overflow = Array.from({ length: 201 }, (_, index) => `- ${index}`).join("\n") + "\n";
+    fs.writeFileSync(path.join(fixture.workspace, ".ruhui", "memory", "MEMORY.md"), overflow);
+    let overflowSystem = "";
+    const blocked = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "plan",
+      inspectContext(text) {
+        overflowSystem = text;
+      },
+      script: [
+        { type: "tool", callId: "call_over", name: "memory", arguments: { action: "read" } },
+        { type: "text", text: "先合并。" },
+      ],
+    }).run("超限");
+    assert.equal(overflowSystem.includes("未注入全文"), true);
+    assert.equal(overflowSystem.includes("- 0"), false);
+    const overEvent = readEvents(fixture.home, blocked.sessionId).find((event) => event.type === "tool.finished");
+    assert.equal(overEvent.payload.result.status, "error");
+    assert.equal(JSON.stringify(overEvent.payload.result).includes("请先合并旧条目"), true);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 function writeProjectHooks(workspace, mode) {
   fs.writeFileSync(path.join(workspace, ".ruhui", "hooks.json"), `${JSON.stringify({
     hooks: [{ event: "PreToolUse", command: ["node", ".ruhui/hook.mjs", ".ruhui/hook-log.txt", mode] }],

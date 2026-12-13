@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadSchema, validateConfig } from "../../scripts/architecture/validate-config.mjs";
 import { approvalHash } from "../core/approval-node.mjs";
-import { assembleContext, createSession, createTurn, canonical, discoverGuidance, discoverInstructions, guidancePath, openRollout, presentGuidance, ruleMatchesPath, runLoop } from "../core/dist/index.js";
+import { assembleContext, createSession, createTurn, canonical, discoverGuidance, discoverInstructions, guidancePath, inspectMemoryText, openRollout, presentGuidance, ruleMatchesPath, runLoop } from "../core/dist/index.js";
 import { nodeInstructionSource } from "../core/context-node.mjs";
 import { nodeProcessAlive, nodeSessionFiles } from "../core/rollout-node.mjs";
 import { createScriptedProvider } from "../providers/dist/index.js";
@@ -12,7 +12,7 @@ import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
 import { containPath, sandboxBackend } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
 import { connectHub } from "../mcp/hub-node.mjs";
-import { bridgeTools, createBridgeHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, mergeBridgeLimits, mergeMode, parseHooksConfig, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall, runHookEvent, runPreToolUse } from "../tools/dist/index.js";
+import { bridgeTools, createBridgeHandlers, createMemoryHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, memoryTool, mergeBridgeLimits, mergeMode, parseHooksConfig, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall, runHookEvent, runPreToolUse } from "../tools/dist/index.js";
 import { nodeCommandRunner, nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
 import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
@@ -238,7 +238,8 @@ async function executeTurn(input) {
       namedSkills: input.namedSkills ?? [],
     });
     const presented = presentGuidance(guidance);
-    const registeredTools = [...phase0Tools, proposeSkillTool, ...(input.catalog ?? [])];
+    const registeredTools = [...phase0Tools, proposeSkillTool, memoryTool, ...(input.catalog ?? [])];
+    const memoryPath = path.join(input.workspace, ".ruhui", "memory", "MEMORY.md");
     const assembled = assembleContext({
       profile: input.provider.profile,
       os: process.platform === "win32" ? "windows" : process.platform,
@@ -254,6 +255,7 @@ async function executeTurn(input) {
       always: presented.always,
       skillIndex: presented.skillIndex,
       ruleIndex: presented.ruleIndex,
+      memory: inspectMemoryText(memoryPath.replaceAll("\\", "/"), input.io.source.read(memoryPath)),
       tools: presentTools(registeredTools, {
         contextWindow: input.provider.profile.contextWindow,
         maxCount: input.bridgeLimits?.maxCount ?? 40,
@@ -283,7 +285,7 @@ async function executeTurn(input) {
       result = await runLoop({
         turn: turn.value,
         provider: input.provider,
-        tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance, hookContext),
+        tools: toolExecutor(input.mode, input.workspace, input.io.home, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance, hookContext),
         rollout: rollout.handle,
         signal: input.io.signal,
         now: timestamp,
@@ -653,9 +655,21 @@ function approvalRequest(call, hash, catalog) {
       : permissions.includes("network")
         ? "network"
         : "read";
-  const path = typeof call.arguments.path === "string" && call.arguments.path !== "" ? call.arguments.path : ".";
+  const path = typeof call.arguments.path === "string" && call.arguments.path !== ""
+    ? call.arguments.path
+    : call.name === "memory" && typeof call.arguments.topic === "string"
+      ? String(call.arguments.topic)
+      : ".";
   const args = Array.isArray(call.arguments.args) ? call.arguments.args.join(" ") : call.name;
-  const summary = permission === "write" ? `写入 ${path}` : permission === "execute" ? `执行 ${args}` : permission === "network" ? "使用网络" : call.name;
+  const summary = call.name === "memory" && call.arguments.action === "append"
+    ? `追加记忆 ${path}`
+    : permission === "write"
+      ? `写入 ${path}`
+      : permission === "execute"
+        ? `执行 ${args}`
+        : permission === "network"
+          ? "使用网络"
+          : call.name;
   return {
     callId: call.callId,
     name: call.name,
@@ -668,7 +682,7 @@ function approvalRequest(call, hash, catalog) {
   };
 }
 
-function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance, hookContext) {
+function toolExecutor(mode, workspace, home, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance, hookContext) {
   const plan = { steps: [] };
   const readable = presentGuidance(guidance ?? { skills: [], rules: [] }).readable;
   const files = nodeFileTools(workspace, undefined, {
@@ -686,16 +700,22 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, c
     },
   });
   const commands = nodeCommandTools(workspace);
-  const registered = [...phase0Tools, proposeSkillTool, ...catalog];
+  const registered = [...phase0Tools, proposeSkillTool, memoryTool, ...catalog];
   const handlers = {
     ...files.handlers,
     ...commands.handlers,
     ...createPlanHandlers({ plan }),
     ...createSkillHandlers({ writeProposal: (name, text) => writeProposal(workspace, name, text) }),
+    ...createMemoryHandlers({
+      workspace,
+      home,
+      join: (...parts) => path.join(...parts),
+      store: nodeMemoryStore(),
+    }),
     ...mcpHandlers(catalog, callMcp),
     ...createBridgeHandlers({ tools: registered, authorized }),
   };
-  const lookup = [proposeSkillTool, ...catalog, ...bridgeTools];
+  const lookup = [proposeSkillTool, memoryTool, ...catalog, ...bridgeTools];
   const look = nodePathLook();
   const resolve = (requested) => containPath(workspace, requested, look);
   const keys = new Set(priorKeys);
@@ -810,6 +830,24 @@ function writeProposal(workspace, name, text) {
   }
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.writeFileSync(destination, text, "utf8");
+}
+
+function nodeMemoryStore() {
+  return {
+    read(absolutePath) {
+      try {
+        return fs.readFileSync(absolutePath, "utf8");
+      } catch {
+        return null;
+      }
+    },
+    append(absolutePath, text) {
+      fs.appendFileSync(absolutePath, text, "utf8");
+    },
+    ensureParent(absolutePath) {
+      fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+    },
+  };
 }
 
 function containedSkillPath(workspace, ...parts) {

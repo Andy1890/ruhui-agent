@@ -94,6 +94,9 @@ export function decideToolPolicy(mode: string, tool: RegisteredTool, context: Po
   if (!isSessionMode(mode)) {
     return deny(4, modeText);
   }
+  if (tool.name === "memory") {
+    return decideMemoryPolicy(mode, context.arguments ?? {});
+  }
   const writes = tool.permissions.includes("write");
   const executes = tool.permissions.includes("execute");
   const network = tool.permissions.includes("network");
@@ -113,6 +116,23 @@ export function decideToolPolicy(mode: string, tool: RegisteredTool, context: Po
   if (mode === "default" && (writes || executes)) {
     const kind = writes ? "写入" : "执行命令";
     return ask(`当前模式 default 需要审批后才能${kind}。调用未执行。`);
+  }
+  return permit(4);
+}
+
+function decideMemoryPolicy(mode: SessionMode, args: Record<string, unknown>): PolicyDecision {
+  const action = typeof args.action === "string" ? args.action : "";
+  if (action === "read") {
+    return permit(4);
+  }
+  if (action !== "append") {
+    return deny(4, "memory 的 action 必须是 read 或 append。调用未执行。");
+  }
+  if (mode === "plan") {
+    return deny(4, "拒绝执行 memory：当前模式 plan 不允许写入。请改用 --mode workspace-write。");
+  }
+  if (mode === "default") {
+    return ask("当前模式 default 需要审批后才能写入。调用未执行。");
   }
   return permit(4);
 }
