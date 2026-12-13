@@ -1,0 +1,12 @@
+[
+  {
+    "type": "tool",
+    "callId": "call_echo",
+    "name": "mcp_echo__echo",
+    "arguments": { "text": "pong" }
+  },
+  {
+    "type": "text",
+    "text": "回声是 pong。"
+  }
+]

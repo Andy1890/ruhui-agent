@@ -28,3 +28,4 @@
 - P1-8：Hook 只运行本地命令。`PreToolUse` 可以拒绝或改写参数，改写后重新过 schema 和策略，不能改工具名，也不能代替审批。安全钩子没有写明超时时，超时按拒绝。`SubagentStart` 和 `SubagentStop` 不触发。
 - P1-9：项目 `MEMORY.md` 不超过 200 行时全文注入上下文；超过则不注入正文，`memory` 工具要求先合并。写入只追加，索引更新必须带主题路径。用户主题只放在 `~/.ruhui/memory/user/`，不进项目目录。
 - P1-10：`sandbox.backend` 支持 `auto`、`path-jail`、`bubblewrap`、`landlock`。Windows 与 macOS 实际后端是 `path-jail`。Linux 上探测到 `bwrap` 时 `execute_command` 用 bubblewrap 包裹，`doctor` 打印实际名称；不能施加的后端退回 `path-jail`，不把路径监禁写成其它沙箱名。
+- P1-11：E8 覆盖审批挂起后的 `resume`：`seq` 连续，未回答仍挂起，已成功写入不重复，轨迹里的工具结果保持挂起前那一次。`examples/mcp-echo` 用本地 stdio 服务器可离线复现 MCP 接入。

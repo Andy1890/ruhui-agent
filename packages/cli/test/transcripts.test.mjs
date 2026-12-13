@@ -386,35 +386,51 @@ test("其他输入不放行，session 只询问一次同一哈希", async () => 
   }
 });
 
-test("没有回答时停在 waiting_approval，恢复后审批仍挂起", async () => {
+test("E8：waiting_approval 后 resume 仍挂起，已成功写入不重复，轨迹工具结果不变", async () => {
   const fixture = await stage();
   try {
-    const script = writeScript(fixture.home, "approval.json", [
+    const script = writeScript(fixture.home, "e8.json", [
       { type: "tool", callId: "call_list", name: "list_dir", arguments: { path: "." } },
+      { type: "tool", callId: "call_draft", name: "write_file", arguments: { path: "draft.md", content: "草稿\n" } },
       { type: "tool", callId: "call_write", name: "write_file", arguments: { path: "summary.md", content: "笔记" } },
       { type: "text", text: "不应到达" },
     ]);
     const env = scripted(fixture.home, script);
-    const result = await runCli(["run", "--mode", "default", "--session", "ses_note_approval", "阅读本目录的笔记，生成 summary.md"], {
+    const result = await runCli(["run", "--mode", "default", "--session", "ses_e8", "写草稿再写摘要"], {
       cwd: fixture.workspace,
       env,
+      input: "y\n",
     });
     assert.equal(result.code, 3, result.output);
     assert.equal(result.stdout.includes("需要审批 write_file path=summary.md"), true, result.stdout);
     assert.equal(result.stdout.includes("权限 write"), true, result.stdout);
     assert.equal(result.stdout.includes("不应到达"), false);
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, "draft.md"), "utf8"), "草稿\n");
     assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
-    const events = readEvents(fixture.home, "ses_note_approval");
-    assert.equal(events.some((event) => event.type === "approval.requested"), true);
+    const events = readEvents(fixture.home, "ses_e8");
+    assert.deepEqual(events.map((event) => event.seq), events.map((_, index) => index + 1));
+    assert.equal(events.some((event) => event.type === "approval.requested" && event.payload.name === "write_file"), true);
+    assert.equal(events.some((event) => event.type === "approval.responded"), true);
     assert.equal(events.some((event) => event.type === "turn.completed"), false);
-    assert.equal(events.some((event) => event.type === "tool.started" && event.payload.name === "write_file"), false);
-    assert.equal(events.some((event) => event.type === "tool.finished" && event.payload.name === "list_dir" && event.payload.result.status === "ok"), true);
-    const resumed = await runCli(["resume", "ses_note_approval"], { cwd: fixture.workspace, env });
+    assert.equal(events.filter((event) => event.type === "tool.started" && event.payload.name === "write_file").length, 1);
+    assert.equal(events.some((event) => event.type === "tool.started" && event.payload.callId === "call_write"), false);
+    const listFinished = events.find((event) => event.type === "tool.finished" && event.payload.callId === "call_list");
+    const draftFinished = events.find((event) => event.type === "tool.finished" && event.payload.callId === "call_draft");
+    assert.equal(listFinished.payload.result.status, "ok");
+    assert.equal(draftFinished.payload.result.status, "ok");
+    const listRaw = JSON.stringify(listFinished);
+    const draftRaw = JSON.stringify(draftFinished);
+    const resumed = await runCli(["resume", "ses_e8"], { cwd: fixture.workspace, env });
     assert.equal(resumed.code, 3, resumed.output);
     assert.equal(resumed.stdout.includes("审批仍挂起。"), true, resumed.stdout);
-    const after = readEvents(fixture.home, "ses_note_approval");
+    assert.equal(resumed.stdout.includes("需要审批 write_file path=summary.md"), true, resumed.stdout);
+    const after = readEvents(fixture.home, "ses_e8");
     assert.equal(after.length, events.length);
+    assert.deepEqual(after.map((event) => event.seq), after.map((_, index) => index + 1));
     assert.equal(after[after.length - 1].seq, events[events.length - 1].seq);
+    assert.equal(JSON.stringify(after.find((event) => event.type === "tool.finished" && event.payload.callId === "call_list")), listRaw);
+    assert.equal(JSON.stringify(after.find((event) => event.type === "tool.finished" && event.payload.callId === "call_draft")), draftRaw);
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, "draft.md"), "utf8"), "草稿\n");
     assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
   } finally {
     fixture.cleanup();
