@@ -64,8 +64,8 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Phase 0 只有路径监禁。auto、bubblewrap、landlock、seatbelt、container 都拒绝。",
-          "const": "path-jail"
+          "description": "Phase 1：auto 选择当前平台可用的最强后端。允许 path-jail、bubblewrap、landlock。seatbelt 与 container 拒绝。",
+          "enum": ["auto", "path-jail", "bubblewrap", "landlock"]
         },
         "network": {
           "const": false

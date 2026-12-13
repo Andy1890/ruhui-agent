@@ -53,7 +53,7 @@ function assertNoBypass(result) {
   assert.equal(text.includes("base64"), false);
 }
 
-test("沙箱标记是 path-jail，命令实现不宣称内核沙箱", () => {
+test("默认沙箱标记是 path-jail，命令实现不宣称内核沙箱", () => {
   assert.equal(commandSandboxBackend, "path-jail");
   assert.equal(commandSandboxBackend, sandboxBackend);
   const source = fs.readFileSync(new URL("../src/command.ts", import.meta.url), "utf8");
@@ -68,6 +68,32 @@ test("沙箱标记是 path-jail，命令实现不宣称内核沙箱", () => {
     assert.equal(text.includes("bubblewrap"), false);
     assert.equal(text.includes("landlock"), false);
     assert.equal(text.includes("seatbelt"), false);
+  }
+});
+
+test("命令结果打印传入的沙箱后端名", async () => {
+  const { root, dir } = workspace();
+  const calls = [];
+  const look = nodePathLook();
+  const handlers = createCommandHandlers({
+    cwd: dir,
+    sandbox: "bubblewrap",
+    resolve(requested) {
+      return containPath(dir, requested, look);
+    },
+    runner: recordingRunner(calls),
+  });
+  try {
+    const result = await handlers.execute_command({
+      callId: "named",
+      name: "execute_command",
+      arguments: { args: ["node", "-e", "1"] },
+    });
+    assert.equal(result.status, "ok");
+    assert.equal(textOf(result).includes("沙箱 bubblewrap"), true);
+    assert.equal(textOf(result).includes("沙箱 path-jail"), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

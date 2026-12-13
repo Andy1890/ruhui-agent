@@ -89,3 +89,14 @@ test("apiKeyEnv 不能写成路径", () => {
   assert.equal(errors.length, 1);
   assert.match(errors[0], /apiKeyEnv/);
 });
+
+test("沙箱后端允许 auto、path-jail、bubblewrap、landlock，拒绝 seatbelt 与 container", () => {
+  for (const backend of ["auto", "path-jail", "bubblewrap", "landlock"]) {
+    assert.deepEqual(validateConfig(schema, { ...valid, sandbox: { backend, network: false } }), []);
+  }
+  for (const backend of ["seatbelt", "container", "docker"]) {
+    const errors = validateConfig(schema, { ...valid, sandbox: { backend, network: false } });
+    assert.equal(errors.length, 1, backend);
+    assert.match(errors[0], /backend/);
+  }
+});

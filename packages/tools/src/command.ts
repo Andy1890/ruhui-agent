@@ -14,6 +14,8 @@ export type CommandRequest = {
   stdin?: string;
 };
 
+export type CommandSandbox = string;
+
 export type CommandOutput =
   | { kind: "exit"; code: number; stdout: string; stderr: string; stdoutBytes: number; stderrBytes: number }
   | { kind: "timeout"; elapsedMs: number; stdout: string; stderr: string }
@@ -33,8 +35,6 @@ const formatHint = "拒绝执行该命令：禁止格式化磁盘或修改分区
 const sshHint = "拒绝执行该命令：禁止读取 SSH 私钥目录。命令未执行。";
 const credentialHint = "拒绝执行该命令：禁止读取凭据文件。命令未执行。";
 const deleteHint = "拒绝执行该命令：禁止递归删除工作区外的路径。命令未执行。";
-const backendNote = `沙箱 ${commandSandboxBackend}。`;
-
 const formatNames = new Set([
   "format",
   "format.com",
@@ -59,6 +59,7 @@ export function createCommandHandlers(input: {
   cwd: string;
   runner: CommandRunner;
   resolve: (requested: string) => ResolvedPath;
+  sandbox?: CommandSandbox;
   timeoutMs?: number;
 }): Partial<Record<string, ToolHandler>> {
   return {
@@ -66,10 +67,21 @@ export function createCommandHandlers(input: {
   };
 }
 
+function backendNoteFor(sandbox: CommandSandbox | undefined): string {
+  return `沙箱 ${sandbox && sandbox.trim() !== "" ? sandbox : commandSandboxBackend}。`;
+}
+
 async function executeCommand(
-  input: { cwd: string; runner: CommandRunner; resolve: (requested: string) => ResolvedPath; timeoutMs?: number },
+  input: {
+    cwd: string;
+    runner: CommandRunner;
+    resolve: (requested: string) => ResolvedPath;
+    sandbox?: CommandSandbox;
+    timeoutMs?: number;
+  },
   args: Record<string, unknown>,
 ): Promise<ToolResult> {
+  const note = backendNoteFor(input.sandbox);
   const parsed = parseInvocation(args);
   if (!parsed.ok) {
     return failure(parsed.hint);
@@ -84,19 +96,19 @@ async function executeCommand(
   try {
     output = await input.runner.run(request);
   } catch {
-    return failure(`命令未能启动。命令未执行。${backendNote}`);
+    return failure(`命令未能启动。命令未执行。${note}`);
   }
   if (output.kind === "failed") {
-    return failure(`命令未能启动。命令未执行。${backendNote}`);
+    return failure(`命令未能启动。命令未执行。${note}`);
   }
   if (output.kind === "timeout") {
-    const hint = `命令已超时：已运行 ${output.elapsedMs} 毫秒，进程已终止。${backendNote}`;
+    const hint = `命令已超时：已运行 ${output.elapsedMs} 毫秒，进程已终止。${note}`;
     const streams = presentStreams(output.stdout, utf8ByteLength(output.stdout), output.stderr, utf8ByteLength(output.stderr));
     const text = streams ? `${streams}\n${hint}` : hint;
     return { status: "timeout", content: [{ type: "text", text }], artifacts: [], sideEffects: [], correctiveHint: hint };
   }
   const streams = presentStreams(output.stdout, output.stdoutBytes, output.stderr, output.stderrBytes);
-  const summary = `退出码 ${output.code}。${backendNote}`;
+  const summary = `退出码 ${output.code}。${note}`;
   if (output.code === 0) {
     return ok(streams ? `${summary}\n${streams}` : summary);
   }

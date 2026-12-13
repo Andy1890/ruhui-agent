@@ -9,8 +9,9 @@ import { nodeInstructionSource } from "../core/context-node.mjs";
 import { nodeProcessAlive, nodeSessionFiles } from "../core/rollout-node.mjs";
 import { createScriptedProvider } from "../providers/dist/index.js";
 import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
-import { containPath, sandboxBackend } from "../sandbox/dist/index.js";
+import { containPath, resolveSandboxBackend } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
+import { nodeSandboxProbe } from "../sandbox/probe-node.mjs";
 import { connectHub } from "../mcp/hub-node.mjs";
 import { bridgeTools, createBridgeHandlers, createMemoryHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, memoryTool, mergeBridgeLimits, mergeMode, parseHooksConfig, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall, runHookEvent, runPreToolUse } from "../tools/dist/index.js";
 import { nodeCommandRunner, nodeCommandTools } from "../tools/command-node.mjs";
@@ -62,7 +63,7 @@ function doctor(command, io) {
     version: runtimeVersion,
     workspaceRoot: workspace,
     mode: mode.mode,
-    sandbox: sandboxBackend,
+    sandbox: configuredSandbox(configs),
   }));
 }
 
@@ -101,7 +102,7 @@ async function runTask(command, io) {
   }
   const files = nodeSessionFiles(path.join(io.home, "sessions", sessionId));
   files.write("meta.json", `${JSON.stringify(created.value)}\n`);
-  const budget = budgetFor(command, configs);
+    const budget = budgetFor(command, configs);
     const rendered = await executeTurn({
       io,
       files,
@@ -119,6 +120,7 @@ async function runTask(command, io) {
       callMcp: hub.call.bind(hub),
       bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
       namedSkills: command.skills ?? [],
+      sandbox: configuredSandbox(configs),
     });
     return withWarnings(rendered, hub.warnings);
   } finally {
@@ -191,6 +193,7 @@ async function resumeTask(command, io) {
         catalog: hub.tools,
         callMcp: hub.call.bind(hub),
         bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
+        sandbox: configuredSandbox(configs),
       });
       return withWarnings(rendered, hub.warnings);
     } finally {
@@ -219,12 +222,13 @@ async function executeTurn(input) {
   if (!opened.ok) {
     return opened;
   }
+  const sandbox = input.sandbox ?? "path-jail";
   const printer = input.stdout
     ? createTranscriptWriter(input.stdout, {
       sessionId: input.sessionId,
       workspaceRoot: input.workspace,
       mode: input.mode,
-      sandbox: sandboxBackend,
+      sandbox,
       resumedFrom: input.resumedFrom,
       turnId: turn.value.id,
     })
@@ -246,7 +250,7 @@ async function executeTurn(input) {
       workspaceRoot: input.workspace,
       date: timestamp().slice(0, 10),
       network: false,
-      sandbox: sandboxBackend,
+      sandbox,
       instructions: discoverInstructions({
         homeFile: path.join(input.io.home, "RUHUI.md"),
         cwd: input.workspace,
@@ -285,7 +289,7 @@ async function executeTurn(input) {
       result = await runLoop({
         turn: turn.value,
         provider: input.provider,
-        tools: toolExecutor(input.mode, input.workspace, input.io.home, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance, hookContext),
+        tools: toolExecutor(input.mode, input.workspace, input.io.home, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance, hookContext, sandbox),
         rollout: rollout.handle,
         signal: input.io.signal,
         now: timestamp,
@@ -304,7 +308,7 @@ async function executeTurn(input) {
       sessionId: input.sessionId,
       workspaceRoot: input.workspace,
       mode: input.mode,
-      sandbox: sandboxBackend,
+      sandbox,
       tools: shownTools(rollout.handle.read.events, turn.value.id),
       text: result.text,
       stop: result.stop,
@@ -578,6 +582,7 @@ async function runObserved(options, task, onEvent) {
     bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
     namedSkills: options.skills ?? [],
     inspectContext: options.inspectContext,
+    sandbox: configuredSandbox(configs),
   });
   if (rendered.stderr) {
     throw new Error(rendered.stderr.trim());
@@ -682,7 +687,17 @@ function approvalRequest(call, hash, catalog) {
   };
 }
 
-function toolExecutor(mode, workspace, home, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance, hookContext) {
+function configuredSandbox(configs) {
+  const project = configs.project.sandbox && typeof configs.project.sandbox.backend === "string"
+    ? configs.project.sandbox.backend
+    : undefined;
+  const user = configs.user.sandbox && typeof configs.user.sandbox.backend === "string"
+    ? configs.user.sandbox.backend
+    : undefined;
+  return resolveSandboxBackend(project ?? user ?? "auto", nodeSandboxProbe());
+}
+
+function toolExecutor(mode, workspace, home, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance, hookContext, sandbox) {
   const plan = { steps: [] };
   const readable = presentGuidance(guidance ?? { skills: [], rules: [] }).readable;
   const files = nodeFileTools(workspace, undefined, {
@@ -699,7 +714,7 @@ function toolExecutor(mode, workspace, home, priorKeys, env, sessionGrants, cata
       return hits.map((rule) => `${rule.path}\n${rule.body}`).join("\n");
     },
   });
-  const commands = nodeCommandTools(workspace);
+  const commands = nodeCommandTools(workspace, { sandbox: sandbox ?? "path-jail" });
   const registered = [...phase0Tools, proposeSkillTool, memoryTool, ...catalog];
   const handlers = {
     ...files.handlers,

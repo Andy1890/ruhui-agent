@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { containPath } from "../sandbox/dist/index.js";
+import { containPath, wrapCommandRequest } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
 import { createCommandHandlers } from "./dist/index.js";
 
@@ -7,15 +7,25 @@ const maxStoredBytes = 30000;
 
 export function nodeCommandTools(workspaceRoot, options = {}) {
   const look = nodePathLook();
+  const sandbox = typeof options.sandbox === "string" && options.sandbox.trim() !== "" ? options.sandbox : "path-jail";
   return {
     handlers: createCommandHandlers({
       cwd: workspaceRoot,
       timeoutMs: options.timeoutMs,
+      sandbox,
       resolve(requested) {
         return containPath(workspaceRoot, requested, look);
       },
-      runner: nodeCommandRunner(),
+      runner: wrappingRunner(nodeCommandRunner(), sandbox, workspaceRoot),
     }),
+  };
+}
+
+function wrappingRunner(inner, sandbox, workspaceRoot) {
+  return {
+    run(request) {
+      return inner.run(wrapCommandRequest(sandbox, request, { workspaceRoot }));
+    },
   };
 }
 
