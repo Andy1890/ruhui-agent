@@ -1,6 +1,7 @@
 export const packageName = "pub.rh.agent.tools";
 
-export { decideToolPolicy, type PolicyDecision } from "./policy.js";
+export { commandDangerHint } from "./command.js";
+export { decideToolPolicy, mergeMode, type PolicyContext, type PolicyDecision, type PolicyRule } from "./policy.js";
 export { closestToolName, phase0Tools, resolveToolName, type RegisteredTool, type ToolConcurrency, type ToolPermission } from "./registry.js";
 export { commandSandboxBackend, createCommandHandlers, type CommandOutput, type CommandRequest, type CommandRunner } from "./command.js";
 export { contentRevision, createFileHandlers, type FileTurn, type WorkspaceFiles } from "./files.js";

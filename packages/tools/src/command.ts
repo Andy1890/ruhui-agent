@@ -131,7 +131,30 @@ function spawnRequest(shell: ShellName, args: readonly string[], cwd: string, ti
   return { file: args[0], args: args.slice(1), cwd, timeoutMs };
 }
 
-function dangerousCommand(shell: ShellName, args: readonly string[], resolve: (requested: string) => ResolvedPath): string | null {
+export function commandDangerHint(
+  args: Record<string, unknown>,
+  resolve: (requested: string) => { allowed: boolean } = defaultPathResolve,
+): string | null {
+  const parsed = parseInvocation(args);
+  if (!parsed.ok) {
+    return null;
+  }
+  return dangerousCommand(parsed.shell, parsed.args, resolve);
+}
+
+function defaultPathResolve(requested: string): { allowed: boolean } {
+  const token = requested.trim().replaceAll("\\", "/");
+  if (token.startsWith("~") || token.startsWith("/") || /^[A-Za-z]:/.test(token) || token.split("/").includes("..")) {
+    return { allowed: false };
+  }
+  return { allowed: true };
+}
+
+function dangerousCommand(
+  shell: ShellName,
+  args: readonly string[],
+  resolve: (requested: string) => { allowed: boolean },
+): string | null {
   const words = wordsForDanger(shell, args);
   if (words.some((word) => isFormat(word))) {
     return formatHint;
@@ -173,7 +196,7 @@ function credentialKind(word: string): "ssh" | "cloud" | null {
   return null;
 }
 
-function outsideDelete(words: readonly string[], resolve: (requested: string) => ResolvedPath): boolean {
+function outsideDelete(words: readonly string[], resolve: (requested: string) => { allowed: boolean }): boolean {
   let command = "";
   let recursive = false;
   const targets: string[] = [];
@@ -218,7 +241,7 @@ function outsideDelete(words: readonly string[], resolve: (requested: string) =>
   return finish();
 }
 
-function targetOutside(target: string, resolve: (requested: string) => ResolvedPath): boolean {
+function targetOutside(target: string, resolve: (requested: string) => { allowed: boolean }): boolean {
   const token = normalize(target);
   if (token.startsWith("~") || token.startsWith("%userprofile%") || token.startsWith("$home") || token.startsWith("${home")) {
     return true;

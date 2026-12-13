@@ -1,5 +1,5 @@
 import type { ToolResult } from "pub.rh.agent.core";
-import { decideToolPolicy } from "./policy.js";
+import { decideToolPolicy, type PolicyRule } from "./policy.js";
 import { closestToolName, resolveToolName, type RegisteredTool } from "./registry.js";
 import { schemaProblems } from "./schema.js";
 
@@ -18,7 +18,7 @@ export type ToolCallInput = {
 export type ToolCallOutcome = {
   callId: string;
   name: string;
-  policy: { decision: "allow" | "deny" };
+  policy: { decision: "allow" | "deny"; step?: 1 | 2 | 4 };
   result: ToolResult;
   executed: boolean;
 };
@@ -29,6 +29,8 @@ export async function executeToolBatch(input: {
   calls: readonly ToolCallInput[];
   mode: string;
   handlers: Partial<Record<string, ToolHandler>>;
+  rules?: readonly PolicyRule[];
+  resolve?: (requested: string) => { allowed: boolean };
 }): Promise<ToolCallOutcome[]> {
   const planned = input.calls.map((call) => ({ call, tool: resolveToolName(call.name) }));
   const serial = planned.some((item) => item.tool?.concurrency === "serial");
@@ -45,7 +47,12 @@ export async function executeToolBatch(input: {
 async function runCall(
   call: ToolCallInput,
   tool: RegisteredTool | null,
-  input: { mode: string; handlers: Partial<Record<string, ToolHandler>> },
+  input: {
+    mode: string;
+    handlers: Partial<Record<string, ToolHandler>>;
+    rules?: readonly PolicyRule[];
+    resolve?: (requested: string) => { allowed: boolean };
+  },
 ): Promise<ToolCallOutcome> {
   if (!tool) {
     const hint = `未知工具 ${call.name}。最接近的已注册名称是 ${closestToolName(call.name)}。调用未执行。`;
@@ -57,9 +64,13 @@ async function runCall(
     const hint = `参数不符合 ${tool.name} 的 schema：${problems.join("；")}。${note}请补全参数后重试。`;
     return outcome(call.callId, tool.name, allow, errorResult(hint), false);
   }
-  const policy = decideToolPolicy(input.mode, tool);
+  const policy = decideToolPolicy(input.mode, tool, {
+    arguments: call.arguments,
+    rules: input.rules,
+    resolve: input.resolve,
+  });
   if (policy.decision === "deny") {
-    return outcome(call.callId, tool.name, { decision: "deny" }, deniedResult(policy.hint), false);
+    return outcome(call.callId, tool.name, { decision: "deny", step: policy.step }, deniedResult(policy.hint), false);
   }
   const handler = input.handlers[tool.name];
   if (!handler) {
@@ -86,11 +97,11 @@ const allow = { decision: "allow" } as const;
 function outcome(
   callId: string,
   name: string,
-  policy: { decision: "allow" | "deny" },
+  policy: { decision: "allow" | "deny"; step?: 1 | 2 | 4 },
   result: ToolResult,
   executed: boolean,
 ): ToolCallOutcome {
-  return { callId, name, policy: { decision: policy.decision }, result, executed };
+  return { callId, name, policy: { decision: policy.decision, step: policy.step }, result, executed };
 }
 
 function errorResult(hint: string): ToolResult {

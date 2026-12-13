@@ -8,11 +8,12 @@ import { nodeInstructionSource } from "../core/context-node.mjs";
 import { nodeProcessAlive, nodeSessionFiles } from "../core/rollout-node.mjs";
 import { createScriptedProvider } from "../providers/dist/index.js";
 import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
-import { sandboxBackend } from "../sandbox/dist/index.js";
-import { createPlanHandlers, executeToolBatch, phase0Tools } from "../tools/dist/index.js";
+import { containPath, sandboxBackend } from "../sandbox/dist/index.js";
+import { nodePathLook } from "../sandbox/path-jail-node.mjs";
+import { createPlanHandlers, executeToolBatch, mergeMode, phase0Tools } from "../tools/dist/index.js";
 import { nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
-import { completedWriteKeys, exitCodeFor, phase1ModeText, renderDoctor, renderRun, resolveMode, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
+import { completedWriteKeys, exitCodeFor, phase1ModeText, renderDoctor, renderRun, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
 
 const schema = loadSchema(fileURLToPath(new URL("../../schema/config.schema.json", import.meta.url)));
 const budgetKeys = ["maxModelCalls", "maxToolCalls", "maxInputTokens", "maxOutputTokens", "wallClockMs"];
@@ -49,7 +50,7 @@ function doctor(command, io) {
   if (!configs.ok) {
     return fail(2, configs.text);
   }
-  const mode = resolveMode({ cli: command.mode, user: configs.user.mode, project: configs.project.mode });
+  const mode = mergeMode({ cli: command.mode, user: configs.user.mode, project: configs.project.mode });
   if (!mode.ok) {
     return fail(2, mode.text);
   }
@@ -71,7 +72,7 @@ async function runTask(command, io) {
   if (!configs.ok) {
     return fail(2, configs.text);
   }
-  const mode = resolveMode({ cli: command.mode, user: configs.user.mode, project: configs.project.mode });
+  const mode = mergeMode({ cli: command.mode, user: configs.user.mode, project: configs.project.mode });
   if (!mode.ok) {
     return fail(2, mode.text);
   }
@@ -336,7 +337,7 @@ async function runObserved(options, task, onEvent) {
   if (!configs.ok) {
     throw new Error(configs.text);
   }
-  const mode = resolveMode({ cli: options.mode, user: configs.user.mode, project: configs.project.mode });
+  const mode = mergeMode({ cli: options.mode, user: configs.user.mode, project: configs.project.mode });
   if (!mode.ok) {
     throw new Error(mode.text);
   }
@@ -382,6 +383,8 @@ function toolExecutor(mode, workspace, priorKeys, env) {
   const files = nodeFileTools(workspace);
   const commands = nodeCommandTools(workspace);
   const handlers = { ...files.handlers, ...commands.handlers, ...createPlanHandlers({ plan }) };
+  const look = nodePathLook();
+  const resolve = (requested) => containPath(workspace, requested, look);
   const keys = new Set(priorKeys);
   const abortAfter = typeof env.RUHUI_ABORT_AFTER === "string" ? env.RUHUI_ABORT_AFTER : "";
   return {
@@ -390,7 +393,7 @@ function toolExecutor(mode, workspace, priorKeys, env) {
       if (target !== "" && keys.has(`${call.name}\n${target}`)) {
         return skippedWriteResult(call.name, target);
       }
-      const [outcome] = await executeToolBatch({ calls: [call], mode, handlers });
+      const [outcome] = await executeToolBatch({ calls: [call], mode, handlers, resolve });
       if (abortAfter !== "" && call.name === abortAfter && outcome.result.status === "ok") {
         signal.aborted = true;
       }
