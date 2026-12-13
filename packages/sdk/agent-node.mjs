@@ -13,7 +13,7 @@ import { containPath, resolveSandboxBackend } from "pub.rh.agent.sandbox";
 import { nodePathLook } from "pub.rh.agent.sandbox/path-jail-node";
 import { nodeSandboxProbe } from "pub.rh.agent.sandbox/probe-node";
 import { connectHub } from "pub.rh.agent.mcp/hub-node";
-import { bridgeTools, createBridgeHandlers, createMemoryHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, memoryTool, mergeBridgeLimits, mergeMode, parseHooksConfig, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall, runHookEvent, runPreToolUse } from "pub.rh.agent.tools";
+import { bridgeTools, createBridgeHandlers, createMemoryHandlers, createPlanHandlers, createSkillHandlers, delegateTaskTool, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, memoryTool, mergeBridgeLimits, mergeMode, parseHooksConfig, phase0Tools, planDelegation, presentTools, proposeSkillTool, resolveDeferredCall, runHookEvent, runPreToolUse } from "pub.rh.agent.tools";
 import { nodeCommandRunner, nodeCommandTools } from "pub.rh.agent.tools/command-node";
 import { nodeFileTools } from "pub.rh.agent.tools/files-node";
 import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
@@ -243,7 +243,7 @@ async function executeTurn(input) {
       namedSkills: input.namedSkills ?? [],
     });
     const presented = presentGuidance(guidance);
-    const registeredTools = [...phase0Tools, proposeSkillTool, memoryTool, ...(input.catalog ?? [])];
+    const registeredTools = [...phase0Tools, proposeSkillTool, memoryTool, delegateTaskTool, ...(input.catalog ?? [])];
     const memoryPath = path.join(input.workspace, ".ruhui", "memory", "MEMORY.md");
     const assembled = assembleContext({
       profile: input.provider.profile,
@@ -285,15 +285,20 @@ async function executeTurn(input) {
       resolve: (requested) => allowHookPath(input.workspace, input.io.home, requested),
     };
     await runHookEvent({ ...hookContext, event: "SessionStart" });
+    const ledger = input.ledger ?? {
+      toolCalls: Array.isArray(input.prior) ? input.prior.filter((event) => event.type === "tool.finished").length : 0,
+    };
+    const depth = input.depth ?? 1;
     let result;
     try {
       result = await runLoop({
         turn: turn.value,
         provider: input.provider,
-        tools: toolExecutor(input.mode, input.workspace, input.io.home, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance, hookContext, sandbox),
+        tools: toolExecutor(input.mode, input.workspace, input.io.home, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance, hookContext, sandbox, (call) => spawnChild(input, call, registeredTools, depth, ledger)),
         rollout: rollout.handle,
         signal: input.io.signal,
         now: timestamp,
+        ledger,
         context: { system: assembled.system },
         approve: input.approve,
         observe: { preCompact: () => runHookEvent({ ...hookContext, event: "PreCompact" }) },
@@ -303,9 +308,9 @@ async function executeTurn(input) {
     }
     if (printer) {
       printer.finish(result.text, result.stop);
-      return { exitCode: result.exitCode, stdout: "", stderr: "" };
+      return { exitCode: result.exitCode, stdout: "", stderr: "", text: result.text };
     }
-    return output(result.exitCode, renderRun({
+    return { ...output(result.exitCode, renderRun({
       sessionId: input.sessionId,
       workspaceRoot: input.workspace,
       mode: input.mode,
@@ -314,7 +319,7 @@ async function executeTurn(input) {
       text: result.text,
       stop: result.stop,
       resumedFrom: input.resumedFrom,
-    }));
+    })), text: result.text };
   } finally {
     if (ownsRollout) {
       rollout.handle.release();
@@ -602,6 +607,7 @@ async function runObserved(options, task, onEvent) {
       bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
       namedSkills: options.skills ?? [],
       inspectContext: options.inspectContext,
+      authorized: options.authorized,
       sandbox: configuredSandbox(configs),
     });
     if (rendered.stderr) {
@@ -722,7 +728,84 @@ function configuredSandbox(configs) {
   return resolveSandboxBackend(project ?? user ?? "auto", nodeSandboxProbe());
 }
 
-function toolExecutor(mode, workspace, home, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance, hookContext, sandbox) {
+async function spawnChild(parent, call, registeredTools, depth, ledger) {
+  const task = typeof call.arguments.task === "string" ? call.arguments.task.trim() : "";
+  if (task === "") {
+    return bridgeError("delegate_task 需要 task。");
+  }
+  const requestedTools = Array.isArray(call.arguments.tools)
+    ? call.arguments.tools.filter((name) => typeof name === "string")
+    : undefined;
+  const requestedBudget = call.arguments.budget;
+  const requestedToolCalls = requestedBudget && typeof requestedBudget.maxToolCalls === "number"
+    ? requestedBudget.maxToolCalls
+    : undefined;
+  const parentTools = parentToolNames(registeredTools, parent.authorized);
+  const planned = planDelegation({
+    depth,
+    parentTools,
+    requestedTools,
+    maxToolCalls: parent.budget?.maxToolCalls,
+    spentToolCalls: ledger.toolCalls ?? 0,
+    requestedToolCalls,
+  });
+  if (!planned.ok) {
+    return bridgeError(planned.hint);
+  }
+  const sessionId = newId("ses_");
+  const created = createSession({
+    id: sessionId,
+    workspaceRoot: parent.workspace,
+    createdAt: timestamp(),
+    runtimeVersion,
+  });
+  if (!created.ok) {
+    return bridgeError("无法创建子会话。");
+  }
+  const files = nodeSessionFiles(path.join(parent.io.home, "sessions", sessionId));
+  files.write("meta.json", `${JSON.stringify({ ...created.value, parentSessionId: parent.sessionId, depth: planned.depth })}\n`);
+  const budget = { ...(parent.budget ?? {}) };
+  if (planned.maxToolCalls !== undefined) {
+    budget.maxToolCalls = planned.maxToolCalls;
+  }
+  const rendered = await executeTurn({
+    ...parent,
+    files,
+    rollout: undefined,
+    stdout: undefined,
+    sessionId,
+    task,
+    prior: [],
+    resumedFrom: undefined,
+    turnId: undefined,
+    depth: planned.depth,
+    authorized: planned.tools,
+    budget,
+    ledger,
+    inspectContext: undefined,
+  });
+  const text = typeof rendered.text === "string" && rendered.text !== "" ? rendered.text : (rendered.stderr ?? "").trim();
+  if (rendered.exitCode !== 0) {
+    return bridgeError(text === "" ? "子任务失败。" : text);
+  }
+  return {
+    status: "ok",
+    content: [{ type: "text", text }],
+    artifacts: [],
+    sideEffects: [],
+  };
+}
+
+function parentToolNames(tools, authorized) {
+  const names = tools.map((tool) => tool.name);
+  if (!Array.isArray(authorized)) {
+    return names;
+  }
+  const allow = new Set(authorized);
+  return names.filter((name) => allow.has(name));
+}
+
+function toolExecutor(mode, workspace, home, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance, hookContext, sandbox, spawn) {
   const plan = { steps: [] };
   const readable = presentGuidance(guidance ?? { skills: [], rules: [] }).readable;
   const files = nodeFileTools(workspace, undefined, {
@@ -740,12 +823,13 @@ function toolExecutor(mode, workspace, home, priorKeys, env, sessionGrants, cata
     },
   });
   const commands = nodeCommandTools(workspace, { sandbox: sandbox ?? "path-jail" });
-  const registered = [...phase0Tools, proposeSkillTool, memoryTool, ...catalog];
+  const registered = [...phase0Tools, proposeSkillTool, memoryTool, delegateTaskTool, ...catalog];
   const handlers = {
     ...files.handlers,
     ...commands.handlers,
     ...createPlanHandlers({ plan }),
     ...createSkillHandlers({ writeProposal: (name, text) => writeProposal(workspace, name, text) }),
+    delegate_task: (call) => spawn(call),
     ...createMemoryHandlers({
       workspace,
       home,
@@ -755,7 +839,7 @@ function toolExecutor(mode, workspace, home, priorKeys, env, sessionGrants, cata
     ...mcpHandlers(catalog, callMcp),
     ...createBridgeHandlers({ tools: registered, authorized }),
   };
-  const lookup = [proposeSkillTool, memoryTool, ...catalog, ...bridgeTools];
+  const lookup = [proposeSkillTool, memoryTool, delegateTaskTool, ...catalog, ...bridgeTools];
   const look = nodePathLook();
   const resolve = (requested) => containPath(workspace, requested, look);
   const keys = new Set(priorKeys);

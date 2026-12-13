@@ -84,12 +84,19 @@ export async function runLoop(input: {
   context?: { system: string };
   approve?: (request: ApprovalRequest) => Promise<ApprovalAnswer | undefined> | ApprovalAnswer | undefined;
   observe?: { preCompact?: () => Promise<void> | void };
+  ledger?: Consumed;
 }): Promise<LoopResult> {
   const turn = input.turn;
   const signal = input.signal ?? { aborted: false };
   const clock = input.clock;
   const startedAt = clock ? clock() : 0;
-  const consumed: Consumed = { ...turn.consumed, modelCalls: turn.consumed.modelCalls ?? 0, toolCalls: turn.consumed.toolCalls ?? 0 };
+  const consumed: Consumed = input.ledger ?? { ...turn.consumed, modelCalls: turn.consumed.modelCalls ?? 0, toolCalls: turn.consumed.toolCalls ?? 0 };
+  if (consumed.modelCalls === undefined) {
+    consumed.modelCalls = 0;
+  }
+  if (consumed.toolCalls === undefined) {
+    consumed.toolCalls = 0;
+  }
   const messages: ModelMessage[] = [];
   const instructions = input.context?.system ?? input.instructions ?? defaultInstructions;
   if (instructions !== "") {

@@ -1,5 +1,6 @@
 export type JsonSchema =
   | { type: "string"; description?: string; enum?: readonly string[] }
+  | { type: "integer"; description?: string; minimum?: number }
   | { type: "array"; description?: string; items?: JsonSchema }
   | {
       type: "object";
@@ -16,6 +17,12 @@ export function schemaProblems(schema: JsonSchema, value: unknown, label = "参�
     }
     if (schema.enum && !schema.enum.includes(value)) {
       return [phrase(label, `必须是 ${joinChoices(schema.enum)}`)];
+    }
+    return [];
+  }
+  if (schema.type === "integer") {
+    if (typeof value !== "number" || !Number.isInteger(value) || (schema.minimum !== undefined && value < schema.minimum)) {
+      return [phrase(label, "必须是整数")];
     }
     return [];
   }
@@ -70,6 +77,9 @@ function typeLabel(schema: JsonSchema): string {
   }
   if (schema.type === "array") {
     return "数组";
+  }
+  if (schema.type === "integer") {
+    return "整数";
   }
   return "对象";
 }

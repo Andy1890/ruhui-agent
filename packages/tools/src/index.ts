@@ -8,6 +8,7 @@ export { commandSandboxBackend, createCommandHandlers, type CommandOutput, type 
 export { contentRevision, createFileHandlers, type FileTurn, type WorkspaceFiles } from "./files.js";
 export { createPlanHandlers, type PlanState, type PlanStep } from "./plan.js";
 export { createSkillHandlers, interpretSkillAnswer, isSkillName, proposeSkillTool, renderSkillFile } from "./skills.js";
+export { delegateTaskTool, maxDelegateDepth, planDelegation } from "./delegate.js";
 export { createMemoryHandlers, memoryLineLimit, memoryTool, type MemoryStore } from "./memory.js";
 export { defaultHookTimeoutMs, hookCommandProblem, hookEvents, interpretHookOutput, parseHooksConfig, runHookEvent, runPreToolUse, type HookCall, type HookEvent, type HookSpec } from "./hooks.js";
 export { directCommand } from "./command.js";

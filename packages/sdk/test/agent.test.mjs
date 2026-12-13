@@ -664,6 +664,70 @@ test("子进程传输与同进程事件语义一致", async () => {
   }
 });
 
+test("delegate_task 深度最多 3，白名单是子集，子预算从父预算扣减", async () => {
+  const fixture = stage();
+  try {
+    const nested = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "workspace-write",
+      script: [
+        { type: "tool", callId: "call_d1", name: "delegate_task", arguments: { task: "一层" } },
+        { type: "tool", callId: "call_d2", name: "delegate_task", arguments: { task: "二层" } },
+        { type: "tool", callId: "call_d3", name: "delegate_task", arguments: { task: "三层" } },
+        { type: "text", text: "第三层停住" },
+        { type: "text", text: "第二层结束" },
+        { type: "text", text: "第一层结束" },
+      ],
+    }).run("开始委派");
+    assert.equal(nested.status, "completed");
+    assert.equal(nested.text, "第一层结束");
+    const sessions = fs.readdirSync(path.join(fixture.home, "sessions"));
+    assert.equal(sessions.length, 3);
+
+    const blocked = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "workspace-write",
+      sessionId: "ses_delegate_tools",
+      authorized: ["read_file", "delegate_task"],
+      script: [
+        {
+          type: "tool",
+          callId: "call_bad",
+          name: "delegate_task",
+          arguments: { task: "跑命令", tools: ["execute_command"] },
+        },
+        { type: "text", text: "没有执行" },
+      ],
+    }).run("越权委派");
+    assert.equal(blocked.text, "没有执行");
+    const events = readEvents(fixture.home, "ses_delegate_tools");
+    assert.equal(events.some((event) => event.type === "tool.started" && event.payload.name === "execute_command"), false);
+    assert.equal(JSON.stringify(events).includes("父工具集"), true);
+
+    const spent = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "workspace-write",
+      sessionId: "ses_delegate_budget",
+      budget: { maxToolCalls: 2 },
+      script: [
+        { type: "tool", callId: "call_child", name: "delegate_task", arguments: { task: "读一则笔记" } },
+        { type: "tool", callId: "call_read", name: "read_file", arguments: { path: "2026-11-01.md" } },
+        { type: "text", text: "子任务完成" },
+        { type: "tool", callId: "call_list", name: "list_dir", arguments: { path: "." } },
+      ],
+    }).run("扣预算");
+    assert.equal(spent.status, "budget_exhausted");
+    const spentEvents = readAllEvents(fixture.home);
+    assert.equal(spentEvents.some((event) => event.payload?.name === "read_file"), true);
+    assert.equal(spentEvents.some((event) => event.payload?.name === "list_dir"), false);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 function writeProjectHooks(workspace, mode) {
   fs.writeFileSync(path.join(workspace, ".ruhui", "hooks.json"), `${JSON.stringify({
     hooks: [{ event: "PreToolUse", command: ["node", ".ruhui/hook.mjs", ".ruhui/hook-log.txt", mode] }],
@@ -698,6 +762,11 @@ function hookScript() {
     "});",
     "",
   ].join("\n");
+}
+
+function readAllEvents(home) {
+  const root = path.join(home, "sessions");
+  return fs.readdirSync(root).flatMap((sessionId) => readEvents(home, sessionId));
 }
 
 function readEvents(home, sessionId) {
