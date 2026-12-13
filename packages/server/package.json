@@ -1,0 +1,39 @@
+{
+  "name": "pub.rh.agent.server",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "stdio JSON-RPC App Server（pub.rh.agent.rpc）",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.13.0"
+  },
+  "files": [
+    "LICENSE",
+    "dist",
+    "server-node.mjs"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./server-node": "./server-node.mjs"
+  },
+  "dependencies": {
+    "pub.rh.agent.core": "0.0.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andy1890/ruhui-agent.git",
+    "directory": "packages/server"
+  },
+  "homepage": "https://www.rh.pub/",
+  "bugs": {
+    "url": "https://github.com/Andy1890/ruhui-agent/issues"
+  }
+}

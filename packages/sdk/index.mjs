@@ -18,3 +18,4 @@ export {
 } from "./dist/index.js";
 
 export { Agent, executeCommand, commitSkillProposal } from "./agent-node.mjs";
+export { createAgentRuntime, serveMain } from "./serve-adapter.mjs";

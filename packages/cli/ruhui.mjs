@@ -1,11 +1,21 @@
 #!/usr/bin/env node
 import { cliApprove } from "./approve.mjs";
-import { executeCommand, parseCommand } from "pub.rh.agent";
+import { executeCommand, parseCommand, serveMain } from "pub.rh.agent";
 
 const parsed = parseCommand(process.argv.slice(2));
 if (parsed.kind === "usage") {
   process.stderr.write(parsed.text.endsWith("\n") ? parsed.text : `${parsed.text}\n`);
   process.exit(parsed.exitCode);
+}
+
+if (parsed.kind === "serve") {
+  await serveMain({
+    cwd: process.cwd(),
+    env: process.env,
+    stdin: process.stdin,
+    stdout: process.stdout,
+  });
+  process.exit(0);
 }
 
 const signal = { aborted: false };

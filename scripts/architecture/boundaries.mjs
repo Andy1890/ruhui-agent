@@ -24,7 +24,7 @@ const targetAllowed = {
 
 const phase0Allowed = {
   ...targetAllowed,
-  sdk: ["core", "providers", "sandbox", "tools", "mcp"],
+  sdk: ["core", "providers", "sandbox", "tools", "mcp", "server"],
 };
 
 export function findViolations(graph, phase = "target") {

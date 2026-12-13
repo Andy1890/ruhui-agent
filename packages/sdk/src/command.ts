@@ -6,11 +6,13 @@ export const usageText = [
   "用法：",
   "ruhui run [--mode plan|default|workspace-write|full] [--max-tool-calls N] [--skill 名称] \"<任务>\"",
   "ruhui resume <sessionId>",
+  "ruhui serve",
   "ruhui doctor",
   "",
   "省略 --mode 时使用 plan。标准输出不是终端时也不会改成 full。",
   fullModeNote,
   "交互终端用 y、n 或 session 回答。没有回答或其他输入时停在 waiting_approval，退出码 3，不执行。",
+  "ruhui serve 在标准输入输出上运行 pub.rh.agent.rpc。",
 ].join("\n");
 
 const sessionIdPattern = /^ses_[A-Za-z0-9_]+$/;
@@ -24,7 +26,8 @@ export type CliCommand =
   | { kind: "usage"; exitCode: 2; text: string }
   | { kind: "doctor"; mode?: SessionMode }
   | { kind: "run"; mode?: SessionMode; task: string; sessionId?: string; maxToolCalls?: number; skills: string[] }
-  | { kind: "resume"; sessionId: string };
+  | { kind: "resume"; sessionId: string }
+  | { kind: "serve" };
 
 export type ShownTool = {
   name: string;
@@ -46,6 +49,9 @@ export function parseCommand(argv: readonly string[]): CliCommand {
   }
   if (command === "resume") {
     return parseResume(rest);
+  }
+  if (command === "serve") {
+    return parseServe(rest);
   }
   return usage();
 }
@@ -247,6 +253,14 @@ function parseResume(argv: readonly string[]): CliCommand {
     return usage(read.positionals.length === 1 ? "会话标识必须是 ses_ 加字母、数字或下划线。" : undefined);
   }
   return { kind: "resume", sessionId: read.positionals[0] };
+}
+
+function parseServe(argv: readonly string[]): CliCommand {
+  const read = readOptions(argv, { mode: false, budget: false, session: false });
+  if (!read.ok || read.positionals.length > 0) {
+    return usage(read.ok ? undefined : read.text);
+  }
+  return { kind: "serve" };
 }
 
 function readOptions(argv: readonly string[], allow: { mode: boolean; budget: boolean; session: boolean; skill?: boolean }):

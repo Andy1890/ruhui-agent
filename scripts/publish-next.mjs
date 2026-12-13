@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const order = ["core", "providers", "sandbox", "tools", "mcp", "sdk", "cli"];
+const order = ["core", "providers", "sandbox", "tools", "mcp", "server", "sdk", "cli"];
 const registry = "https://registry.npmjs.org/";
 
 function run(command, args, cwd = root) {

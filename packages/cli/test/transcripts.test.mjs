@@ -28,6 +28,8 @@ test("用法错误返回 2，四种模式都可以显式选择", () => {
   assert.deepEqual(parseCommand(["run", "--skill", "notes", "--skill", "review", "阅读笔记"]).skills, ["notes", "review"]);
   assert.equal(parseCommand(["run", "--skill", "../secret", "阅读笔记"]).exitCode, 2);
   assert.equal(parseCommand(["--help"]).text.includes("--skill 名称"), true);
+  assert.equal(parseCommand(["serve"]).kind, "serve");
+  assert.equal(parseCommand(["--help"]).text.includes("ruhui serve"), true);
   assert.deepEqual(resolveMode({}), { ok: true, mode: "plan" });
   assert.deepEqual(resolveMode({ project: "workspace-write" }), { ok: true, mode: "plan" });
   assert.deepEqual(resolveMode({ project: "full" }), { ok: true, mode: "plan" });

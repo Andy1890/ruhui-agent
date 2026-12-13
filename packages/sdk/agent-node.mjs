@@ -208,7 +208,7 @@ async function resumeTask(command, io) {
 
 async function executeTurn(input) {
   const turn = createTurn({
-    id: newId("trn_"),
+    id: typeof input.turnId === "string" && input.turnId !== "" ? input.turnId : newId("trn_"),
     sessionId: input.sessionId,
     input: { text: input.task },
     mode: input.mode,
@@ -563,31 +563,51 @@ async function runObserved(options, task, onEvent) {
     throw new Error("无法创建会话。");
   }
   const files = nodeSessionFiles(path.join(home, "sessions", sessionId));
-  files.write("meta.json", `${JSON.stringify(created.value)}\n`);
-  const rendered = await executeTurn({
-    io: { env, pid: process.pid, signal: options.signal, home, source },
-    files,
-    provider: provider.provider,
-    workspace,
-    sessionId,
-    mode: mode.mode,
-    budget: budgetFor({ maxToolCalls: options.budget?.maxToolCalls }, configs),
-    approve: options.approve,
-    task,
-    prior: [],
-    resumedFrom: undefined,
-    onEvent,
-    catalog: hub.tools,
-    callMcp: hub.call.bind(hub),
-    bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
-    namedSkills: options.skills ?? [],
-    inspectContext: options.inspectContext,
-    sandbox: configuredSandbox(configs),
-  });
-  if (rendered.stderr) {
-    throw new Error(rendered.stderr.trim());
+  const prior = Array.isArray(options.prior) ? options.prior : [];
+  if (prior.length === 0) {
+    files.write("meta.json", `${JSON.stringify(created.value)}\n`);
   }
-  return rendered;
+  const io = { env, pid: process.pid, signal: options.signal, home, source };
+  let owned = null;
+  if (prior.length > 0) {
+    const opened = openSession(files, sessionId, io);
+    if (!opened.ok) {
+      throw new Error((opened.stderr ?? "轨迹无法恢复。").trim());
+    }
+    owned = opened.handle;
+  }
+  try {
+    const rendered = await executeTurn({
+      io,
+      files,
+      rollout: owned ?? undefined,
+      provider: provider.provider,
+      workspace,
+      sessionId,
+      turnId: options.turnId,
+      mode: mode.mode,
+      budget: budgetFor({ maxToolCalls: options.budget?.maxToolCalls }, configs),
+      approve: options.approve,
+      task,
+      prior,
+      resumedFrom: options.resumedFrom,
+      onEvent,
+      catalog: hub.tools,
+      callMcp: hub.call.bind(hub),
+      bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
+      namedSkills: options.skills ?? [],
+      inspectContext: options.inspectContext,
+      sandbox: configuredSandbox(configs),
+    });
+    if (rendered.stderr) {
+      throw new Error(rendered.stderr.trim());
+    }
+    return rendered;
+  } finally {
+    if (owned) {
+      owned.release();
+    }
+  }
   } finally {
     await hub.close();
   }

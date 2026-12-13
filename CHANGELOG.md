@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- P2-1：`pub.rh.agent.server` 提供 stdio JSON-RPC App Server，方法与通知对齐 Phase 0/1 样例；`turn.start` 立即 `accepted`；断线后 `session.resume` 可接上挂起审批；`ruhui serve` 启动该协议。
 - 建立仓库工程基线：MIT 许可、架构测试、数据夹具和跨平台 CI。
 - P0-1：核心类型覆盖 Session、Turn、Budget、ToolResult 和轨迹事件信封，`schemaVersion` 固定为 1。
 - P0-2：轨迹追加前打码，半行丢弃，断号和未知 `schemaVersion` 拒绝恢复且不改写，死进程可以接管 `writer.lock`。

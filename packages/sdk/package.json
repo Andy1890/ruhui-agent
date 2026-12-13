@@ -12,6 +12,7 @@
     "dist",
     "index.mjs",
     "agent-node.mjs",
+    "serve-adapter.mjs",
     "config-validate.mjs",
     "schema"
   ],
@@ -23,7 +24,8 @@
     "pub.rh.agent.providers": "0.0.1",
     "pub.rh.agent.sandbox": "0.0.1",
     "pub.rh.agent.tools": "0.0.1",
-    "pub.rh.agent.mcp": "0.0.1"
+    "pub.rh.agent.mcp": "0.0.1",
+    "pub.rh.agent.server": "0.0.1"
   },
   "publishConfig": {
     "access": "public",
