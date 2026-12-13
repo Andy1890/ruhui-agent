@@ -1,10 +1,40 @@
 {
   "name": "pub.rh.agent.core",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1",
   "type": "module",
-  "description": "Agent Loop。不得依赖 tools、sandbox 或 cli。",
+  "description": "Agent Loop????? tools?sandbox ? cli?",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.13.0"
+  },
+  "files": [
+    "LICENSE",
+    "dist",
+    "approval-node.mjs",
+    "context-node.mjs",
+    "rollout-node.mjs"
+  ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./approval-node": "./approval-node.mjs",
+    "./context-node": "./context-node.mjs",
+    "./rollout-node": "./rollout-node.mjs"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andy1890/ruhui-agent.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://www.rh.pub/",
+  "bugs": {
+    "url": "https://github.com/Andy1890/ruhui-agent/issues"
   }
 }

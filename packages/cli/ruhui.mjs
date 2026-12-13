@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { cliApprove } from "./approve.mjs";
-import { parseCommand } from "../sdk/dist/index.js";
-import { executeCommand } from "../sdk/agent-node.mjs";
+import { executeCommand, parseCommand } from "pub.rh.agent";
 
 const parsed = parseCommand(process.argv.slice(2));
 if (parsed.kind === "usage") {

@@ -1,13 +1,42 @@
 {
   "name": "pub.rh.agent.tools",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1",
   "type": "module",
-  "dependencies": {
-    "pub.rh.agent.core": "0.0.0",
-    "pub.rh.agent.sandbox": "0.0.0"
+  "description": "?????????????",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.13.0"
   },
+  "files": [
+    "LICENSE",
+    "dist",
+    "command-node.mjs",
+    "files-node.mjs"
+  ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./command-node": "./command-node.mjs",
+    "./files-node": "./files-node.mjs"
+  },
+  "dependencies": {
+    "pub.rh.agent.core": "0.0.1",
+    "pub.rh.agent.sandbox": "0.0.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andy1890/ruhui-agent.git",
+    "directory": "packages/tools"
+  },
+  "homepage": "https://www.rh.pub/",
+  "bugs": {
+    "url": "https://github.com/Andy1890/ruhui-agent/issues"
   }
 }

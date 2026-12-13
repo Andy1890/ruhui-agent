@@ -1,9 +1,38 @@
 {
   "name": "pub.rh.agent.sandbox",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1",
   "type": "module",
+  "description": "????????????",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.13.0"
+  },
+  "files": [
+    "LICENSE",
+    "dist",
+    "path-jail-node.mjs",
+    "probe-node.mjs"
+  ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./path-jail-node": "./path-jail-node.mjs",
+    "./probe-node": "./probe-node.mjs"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andy1890/ruhui-agent.git",
+    "directory": "packages/sandbox"
+  },
+  "homepage": "https://www.rh.pub/",
+  "bugs": {
+    "url": "https://github.com/Andy1890/ruhui-agent/issues"
   }
 }

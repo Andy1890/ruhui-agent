@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rh.pub/schemas/pub.rh.agent/config.json",
+  "title": "pub.rh.agent 配置",
+  "description": "接受 plan、default、workspace-write、full。项目配置里更宽的模式由运行时合并时忽略，不能把 plan 放宽，也不能把任何模式升成 full。省略模式仍是 plan。本 Schema 拒绝未知字段。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "baseUrl", "model"],
+      "properties": {
+        "provider": {
+          "const": "openai-compatible"
+        },
+        "baseUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "apiKeyEnv": {
+          "description": "只能是环境变量名，不能是文件路径。",
+          "type": "string",
+          "pattern": "^[A-Z_][A-Z0-9_]*$"
+        }
+      }
+    },
+    "mode": {
+      "description": "四种模式都合法。项目文件写成更宽的模式时，合并仍然保持更严的那一侧。full 不关闭路径监禁，也不关闭危险命令拒绝。",
+      "enum": ["plan", "default", "workspace-write", "full"]
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxModelCalls": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxToolCalls": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxInputTokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxOutputTokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "wallClockMs": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "description": "Phase 1：auto 选择当前平台可用的最强后端。允许 path-jail、bubblewrap、landlock。seatbelt 与 container 拒绝。",
+          "enum": ["auto", "path-jail", "bubblewrap", "landlock"]
+        },
+        "network": {
+          "const": false
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bridge": {
+          "description": "推迟工具过多时，上下文只放 tool_search、tool_describe 和 tool_call。项目配置只能把阈值改小。",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxCount": {
+              "description": "推迟工具数量超过这个值时启用工具桥。默认 40。",
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxSchemaPercent": {
+              "description": "推迟工具的 schema 估计超过上下文窗口的这个百分比时启用工具桥。默认 10。",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        }
+      }
+    },
+    "mcpServers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["transport"],
+        "properties": {
+          "transport": {
+            "description": "stdio 或 Streamable HTTP。旧式 SSE 只是 HTTP 连不上时的降级，不是单独的传输名。",
+            "enum": ["stdio", "http"]
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "description": "true 时连不上就在推理前失败。省略或 false 时只警告，任务仍开始。",
+            "type": "boolean"
+          },
+          "permissions": {
+            "description": "只有用户级配置里的这份列表能把默认的 network 与 approval 降权。服务器清单和项目配置不能这样做。",
+            "type": "array",
+            "items": {
+              "enum": ["read", "network", "approval"]
+            }
+          }
+        }
+      },
+      "properties": {}
+    }
+  }
+}

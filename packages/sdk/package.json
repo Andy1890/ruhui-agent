@@ -1,17 +1,41 @@
 {
   "name": "pub.rh.agent",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1",
   "type": "module",
-  "description": "伞包。命令行通过这里组装 Loop、工具和模型。",
-  "dependencies": {
-    "pub.rh.agent.core": "0.0.0",
-    "pub.rh.agent.providers": "0.0.0",
-    "pub.rh.agent.sandbox": "0.0.0",
-    "pub.rh.agent.tools": "0.0.0",
-    "pub.rh.agent.mcp": "0.0.0"
+  "description": "?? Agent ????? Agent.run?Agent.stream ?????????",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.13.0"
   },
+  "files": [
+    "LICENSE",
+    "dist",
+    "index.mjs",
+    "agent-node.mjs",
+    "config-validate.mjs",
+    "schema"
+  ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./index.mjs"
+  },
+  "dependencies": {
+    "pub.rh.agent.core": "0.0.1",
+    "pub.rh.agent.providers": "0.0.1",
+    "pub.rh.agent.sandbox": "0.0.1",
+    "pub.rh.agent.tools": "0.0.1",
+    "pub.rh.agent.mcp": "0.0.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andy1890/ruhui-agent.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://www.rh.pub/",
+  "bugs": {
+    "url": "https://github.com/Andy1890/ruhui-agent/issues"
   }
 }

@@ -1,12 +1,39 @@
 {
   "name": "pub.rh.agent.providers",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1",
   "type": "module",
-  "dependencies": {
-    "pub.rh.agent.core": "0.0.0"
+  "description": "OpenAI ?? Provider ?????",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.13.0"
   },
+  "files": [
+    "LICENSE",
+    "dist",
+    "openai-node.mjs"
+  ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./openai-node": "./openai-node.mjs"
+  },
+  "dependencies": {
+    "pub.rh.agent.core": "0.0.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andy1890/ruhui-agent.git",
+    "directory": "packages/providers"
+  },
+  "homepage": "https://www.rh.pub/",
+  "bugs": {
+    "url": "https://github.com/Andy1890/ruhui-agent/issues"
   }
 }

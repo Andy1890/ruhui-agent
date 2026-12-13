@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { containPath } from "../sandbox/dist/index.js";
-import { nodePathLook } from "../sandbox/path-jail-node.mjs";
+import { containPath } from "pub.rh.agent.sandbox";
+import { nodePathLook } from "pub.rh.agent.sandbox/path-jail-node";
 import { createFileHandlers } from "./dist/index.js";
 
 export function nodeFileTools(workspaceRoot, turn = { revisions: new Map() }, extras = {}) {

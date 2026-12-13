@@ -1,4 +1,4 @@
-export const runtimeVersion = "0.0.0";
+export const runtimeVersion = "0.0.1";
 
 export const fullModeNote = "full 不关闭路径监禁，也不关闭危险命令拒绝。";
 

@@ -1,16 +1,34 @@
 {
   "name": "pub.rh.agent.cli",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1",
   "type": "module",
-  "description": "命令 ruhui。提供 run、resume 和 doctor。",
+  "description": "?? ruhui??? run?resume ? doctor?",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.13.0"
+  },
   "bin": {
     "ruhui": "./ruhui.mjs"
   },
+  "files": [
+    "LICENSE",
+    "ruhui.mjs",
+    "approve.mjs"
+  ],
   "dependencies": {
-    "pub.rh.agent": "0.0.0"
+    "pub.rh.agent": "0.0.1"
   },
-  "exports": {
-    ".": "./src/index.ts"
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andy1890/ruhui-agent.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://www.rh.pub/",
+  "bugs": {
+    "url": "https://github.com/Andy1890/ruhui-agent/issues"
   }
 }

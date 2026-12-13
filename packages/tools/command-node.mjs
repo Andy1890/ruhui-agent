@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { containPath, wrapCommandRequest } from "../sandbox/dist/index.js";
-import { nodePathLook } from "../sandbox/path-jail-node.mjs";
+import { containPath, wrapCommandRequest } from "pub.rh.agent.sandbox";
+import { nodePathLook } from "pub.rh.agent.sandbox/path-jail-node";
 import { createCommandHandlers } from "./dist/index.js";
 
 const maxStoredBytes = 30000;

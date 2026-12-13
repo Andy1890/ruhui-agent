@@ -2,23 +2,23 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadSchema, validateConfig } from "../../scripts/architecture/validate-config.mjs";
-import { approvalHash } from "../core/approval-node.mjs";
-import { assembleContext, createSession, createTurn, canonical, discoverGuidance, discoverInstructions, guidancePath, inspectMemoryText, openRollout, presentGuidance, ruleMatchesPath, runLoop } from "../core/dist/index.js";
-import { nodeInstructionSource } from "../core/context-node.mjs";
-import { nodeProcessAlive, nodeSessionFiles } from "../core/rollout-node.mjs";
-import { createScriptedProvider } from "../providers/dist/index.js";
-import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
-import { containPath, resolveSandboxBackend } from "../sandbox/dist/index.js";
-import { nodePathLook } from "../sandbox/path-jail-node.mjs";
-import { nodeSandboxProbe } from "../sandbox/probe-node.mjs";
-import { connectHub } from "../mcp/hub-node.mjs";
-import { bridgeTools, createBridgeHandlers, createMemoryHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, memoryTool, mergeBridgeLimits, mergeMode, parseHooksConfig, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall, runHookEvent, runPreToolUse } from "../tools/dist/index.js";
-import { nodeCommandRunner, nodeCommandTools } from "../tools/command-node.mjs";
-import { nodeFileTools } from "../tools/files-node.mjs";
+import { loadSchema, validateConfig } from "./config-validate.mjs";
+import { approvalHash } from "pub.rh.agent.core/approval-node";
+import { assembleContext, createSession, createTurn, canonical, discoverGuidance, discoverInstructions, guidancePath, inspectMemoryText, openRollout, presentGuidance, ruleMatchesPath, runLoop } from "pub.rh.agent.core";
+import { nodeInstructionSource } from "pub.rh.agent.core/context-node";
+import { nodeProcessAlive, nodeSessionFiles } from "pub.rh.agent.core/rollout-node";
+import { createScriptedProvider } from "pub.rh.agent.providers";
+import { nodeOpenAIProvider } from "pub.rh.agent.providers/openai-node";
+import { containPath, resolveSandboxBackend } from "pub.rh.agent.sandbox";
+import { nodePathLook } from "pub.rh.agent.sandbox/path-jail-node";
+import { nodeSandboxProbe } from "pub.rh.agent.sandbox/probe-node";
+import { connectHub } from "pub.rh.agent.mcp/hub-node";
+import { bridgeTools, createBridgeHandlers, createMemoryHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, memoryTool, mergeBridgeLimits, mergeMode, parseHooksConfig, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall, runHookEvent, runPreToolUse } from "pub.rh.agent.tools";
+import { nodeCommandRunner, nodeCommandTools } from "pub.rh.agent.tools/command-node";
+import { nodeFileTools } from "pub.rh.agent.tools/files-node";
 import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
 
-const schema = loadSchema(fileURLToPath(new URL("../../schema/config.schema.json", import.meta.url)));
+const schema = loadSchema(fileURLToPath(new URL("./schema/config.schema.json", import.meta.url)));
 const budgetKeys = ["maxModelCalls", "maxToolCalls", "maxInputTokens", "maxOutputTokens", "wallClockMs"];
 
 export async function executeCommand(command, options) {

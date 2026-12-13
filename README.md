@@ -14,7 +14,32 @@
 
 ## 当前状态
 
-仓库里可以运行 `node packages/cli/ruhui.mjs`。同进程调用使用 `packages/sdk/agent-node.mjs` 里的 `Agent`：`run` 返回最终文本，`stream` 交出工具和回合事件。二者都使用假模型或配置里的 OpenAI 兼容端点。离线示例在 `examples/meeting-notes`（笔记摘要）和 `examples/mcp-echo`（本地 stdio MCP 回声），都不访问网络。npm 包尚未发布。设计文档不在这个仓库里。
+这是 **0.0.x 预览版本**（npm 发行标签 `next`，不是 `latest`）。协议字段仍可能变更，不承诺稳定嵌入 API。Windows 上的沙箱后端是 `path-jail`，不是内核级沙箱；Linux 上只有环境真正启用 bubblewrap 或 Landlock 时，`doctor` 才会打印对应名称。
+
+安装预览 CLI：
+
+```text
+npm install -g pub.rh.agent.cli@next
+ruhui doctor
+```
+
+同进程调用：
+
+```text
+npm install pub.rh.agent@next
+```
+
+```js
+import { Agent } from "pub.rh.agent";
+
+const agent = new Agent({
+  workspace: process.cwd(),
+  mode: "plan",
+});
+const result = await agent.run("阅读本目录");
+```
+
+省略 `mode` 时是 `plan`。要询问写入时显式传入 `default`。仓库里也可以直接运行 `node packages/cli/ruhui.mjs`。离线示例在 `examples/meeting-notes`（笔记摘要）和 `examples/mcp-echo`（本地 stdio MCP 回声），都不访问网络。
 
 如辉 Token API（https://api.rh.pub/）将来只是一个可选的模型地址，不是运行依赖。
 

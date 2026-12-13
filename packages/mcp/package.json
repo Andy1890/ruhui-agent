@@ -1,13 +1,43 @@
 {
   "name": "pub.rh.agent.mcp",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1",
   "type": "module",
-  "description": "MCP Hub。stdio 与 Streamable HTTP，工具进入同一个注册表。",
-  "dependencies": {
-    "pub.rh.agent.tools": "0.0.0"
+  "description": "MCP Hub?stdio ? Streamable HTTP????????????",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.13.0"
   },
+  "files": [
+    "LICENSE",
+    "dist",
+    "hub-node.mjs",
+    "http-node.mjs",
+    "stdio-node.mjs"
+  ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./hub-node": "./hub-node.mjs",
+    "./http-node": "./http-node.mjs",
+    "./stdio-node": "./stdio-node.mjs"
+  },
+  "dependencies": {
+    "pub.rh.agent.tools": "0.0.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andy1890/ruhui-agent.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://www.rh.pub/",
+  "bugs": {
+    "url": "https://github.com/Andy1890/ruhui-agent/issues"
   }
 }
