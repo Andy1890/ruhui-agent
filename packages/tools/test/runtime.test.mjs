@@ -247,10 +247,10 @@ test("全部只读时可以重叠执行，结果仍按调用顺序返回", async
   assert.deepEqual(results.map((item) => item.result.content[0].text), ["slow.md", "fast.md"]);
 });
 
-test("full 不能通过工具运行时放行", async () => {
+test("未知模式在处理函数之前拒绝", async () => {
   let called = 0;
   const [result] = await executeToolBatch({
-    mode: "full",
+    mode: "auto",
     calls: [{ callId: "call_read", name: "read_file", arguments: { path: "a.md" } }],
     handlers: {
       read_file() {
@@ -261,5 +261,5 @@ test("full 不能通过工具运行时放行", async () => {
   });
   assert.equal(called, 0);
   assert.equal(result.result.status, "denied");
-  assert.equal(result.result.correctiveHint.includes("Phase 0 不可用"), true);
+  assert.equal(result.result.correctiveHint.includes("plan、default、workspace-write 或 full"), true);
 });

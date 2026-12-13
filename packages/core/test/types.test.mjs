@@ -38,24 +38,26 @@ test("schemaVersion 固定为 1，Phase 0 会话没有父会话", () => {
   });
 });
 
-test("Phase 0 只接受 plan 和 workspace-write", () => {
-  const turn = createTurn({
-    id: "trn_note_summary",
-    sessionId: "ses_note_summary",
-    input: { text: "阅读本目录的笔记，生成 summary.md" },
-    mode: "workspace-write",
-    budget: { maxToolCalls: 80 },
-  });
-  assert.equal(turn.ok, true);
-  if (turn.ok) {
-    assert.equal(turn.value.status, "running");
-    assert.deepEqual(turn.value.consumed, {});
+test("四种模式都可以进入回合", () => {
+  for (const mode of ["plan", "default", "workspace-write", "full"]) {
+    const turn = createTurn({
+      id: "trn_note_summary",
+      sessionId: "ses_note_summary",
+      input: { text: "阅读本目录的笔记，生成 summary.md" },
+      mode,
+      budget: { maxToolCalls: 80 },
+    });
+    assert.equal(turn.ok, true);
+    if (turn.ok) {
+      assert.equal(turn.value.mode, mode);
+      assert.equal(turn.value.status, "running");
+    }
   }
   assert.equal(createTurn({
     id: "trn_note_summary",
     sessionId: "ses_note_summary",
     input: { text: "阅读笔记" },
-    mode: "full",
+    mode: "auto",
     budget: {},
   }).ok, false);
 });
@@ -128,6 +130,12 @@ test("事件信封拒绝未知 schemaVersion 和 Phase 0 以外的类型", () =>
   assert.equal(parseRolloutEvent({
     ...base,
     type: "turn.started",
-    payload: { input: { text: "阅读笔记" }, mode: "full", budget: {} },
+    payload: { input: { text: "阅读笔记" }, mode: "auto", budget: {} },
   }).error, "mode");
+  const started = parseRolloutEvent({
+    ...base,
+    type: "turn.started",
+    payload: { input: { text: "阅读笔记" }, mode: "full", budget: {} },
+  });
+  assert.equal(started.ok, true);
 });

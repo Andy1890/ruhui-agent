@@ -3,8 +3,8 @@ export const packageName = "pub.rh.agent";
 export { exitCodeFor, sdkEventsFor, type AgentRunResult, type SdkEvent } from "./events.js";
 export {
   completedWriteKeys,
+  fullModeNote,
   parseCommand,
-  phase1ModeText,
   renderDoctor,
   renderRun,
   resolveMode,
@@ -13,6 +13,6 @@ export {
   usageText,
   writeTarget,
   type CliCommand,
-  type Phase0Mode,
+  type SessionMode,
   type ShownTool,
 } from "./command.js";

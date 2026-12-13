@@ -18,7 +18,7 @@ export type ToolCallInput = {
 export type ToolCallOutcome = {
   callId: string;
   name: string;
-  policy: { decision: "allow" | "deny"; step?: 1 | 2 | 4 };
+  policy: { decision: "allow" | "deny" | "ask"; step?: 1 | 2 | 4 | 5 };
   result: ToolResult;
   executed: boolean;
 };
@@ -69,8 +69,8 @@ async function runCall(
     rules: input.rules,
     resolve: input.resolve,
   });
-  if (policy.decision === "deny") {
-    return outcome(call.callId, tool.name, { decision: "deny", step: policy.step }, deniedResult(policy.hint), false);
+  if (policy.decision === "deny" || policy.decision === "ask") {
+    return outcome(call.callId, tool.name, { decision: policy.decision, step: policy.step }, deniedResult(policy.hint), false);
   }
   const handler = input.handlers[tool.name];
   if (!handler) {
@@ -97,7 +97,7 @@ const allow = { decision: "allow" } as const;
 function outcome(
   callId: string,
   name: string,
-  policy: { decision: "allow" | "deny"; step?: 1 | 2 | 4 },
+  policy: { decision: "allow" | "deny" | "ask"; step?: 1 | 2 | 4 | 5 },
   result: ToolResult,
   executed: boolean,
 ): ToolCallOutcome {

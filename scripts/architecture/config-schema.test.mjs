@@ -24,12 +24,15 @@ const valid = {
   },
 };
 
-test("合法的 Phase 0 配置通过", () => {
+test("四种模式都通过配置校验", () => {
   assert.deepEqual(validateConfig(schema, valid), []);
+  for (const mode of ["plan", "default", "workspace-write", "full"]) {
+    assert.deepEqual(validateConfig(schema, { ...valid, mode }), []);
+  }
 });
 
-test("项目配置不能把 mode 设为 full", () => {
-  const errors = validateConfig(schema, { ...valid, mode: "full" });
+test("未知模式被拒绝", () => {
+  const errors = validateConfig(schema, { ...valid, mode: "auto" });
   assert.equal(errors.length, 1);
   assert.match(errors[0], /mode/);
 });

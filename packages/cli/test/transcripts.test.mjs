@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseCommand, phase1ModeText, resolveMode, runtimeVersion } from "../../sdk/dist/index.js";
+import { fullModeNote, parseCommand, resolveMode, runtimeVersion } from "../../sdk/dist/index.js";
 
 const cli = fileURLToPath(new URL("../ruhui.mjs", import.meta.url));
 const notes = fileURLToPath(new URL("../../../evals/fixtures/notes", import.meta.url));
@@ -14,16 +14,23 @@ const finalText = "已生成 summary.md。发布日期为 2026-12-01，负责人
 const summaryBody = ["# 笔记摘要", "", "- 发布日期：2026-12-01", "- 负责人：周宁", "- 预算上限：2 万元，不包含差旅。", ""].join("\n");
 const hint = "参数不符合 write_file 的 schema：缺少 content（字符串）。文件未被写入。请补全参数后重试。";
 
-test("用法错误返回 2，default 和 full 留到 Phase 1", () => {
+test("用法错误返回 2，四种模式都可以显式选择", () => {
   assert.equal(parseCommand([]).exitCode, 2);
   assert.equal(parseCommand(["run"]).exitCode, 2);
   assert.equal(parseCommand(["resume"]).exitCode, 2);
-  assert.equal(parseCommand(["run", "--mode", "full", "任务"]).text.includes(phase1ModeText), true);
-  assert.equal(parseCommand(["doctor", "--mode", "default"]).text.includes(phase1ModeText), true);
+  assert.equal(parseCommand(["run", "--mode", "nope", "任务"]).exitCode, 2);
+  assert.equal(parseCommand(["run", "--mode", "full", "任务"]).mode, "full");
+  assert.equal(parseCommand(["doctor", "--mode", "default"]).mode, "default");
+  assert.equal(parseCommand(["--help"]).text.includes(fullModeNote), true);
+  assert.equal(parseCommand(["--help"]).text.includes("也不会改成 full"), true);
   assert.equal(parseCommand(["run", "--mode", "workspace-write", "阅读笔记"]).kind, "run");
+  assert.deepEqual(resolveMode({}), { ok: true, mode: "plan" });
   assert.deepEqual(resolveMode({ project: "workspace-write" }), { ok: true, mode: "plan" });
+  assert.deepEqual(resolveMode({ project: "full" }), { ok: true, mode: "plan" });
   assert.deepEqual(resolveMode({ cli: "workspace-write", project: "plan" }), { ok: true, mode: "workspace-write" });
+  assert.deepEqual(resolveMode({ cli: "full", user: "plan" }), { ok: true, mode: "full" });
   assert.deepEqual(resolveMode({ user: "workspace-write", project: "plan" }), { ok: true, mode: "plan" });
+  assert.deepEqual(resolveMode({ user: "full", project: "default" }), { ok: true, mode: "default" });
 });
 
 test("命令入口不直接引用工具包，也不把沙箱叫成内核沙箱", () => {
@@ -32,6 +39,7 @@ test("命令入口不直接引用工具包，也不把沙箱叫成内核沙箱",
   assert.equal(entry.includes("pub.rh.agent.tools"), false);
   assert.equal(entry.includes("/tools/"), false);
   for (const source of [entry, agent]) {
+    assert.equal(source.includes("isTTY"), false);
     assert.equal(source.includes("内核沙箱"), false);
     assert.equal(source.includes("操作系统沙箱"), false);
     assert.equal(source.includes("bubblewrap"), false);
@@ -53,9 +61,11 @@ test("doctor 打印版本、工作区、模式和 path-jail", async () => {
     const selected = await runCli(["doctor", "--mode", "workspace-write"], { cwd: root, env: { RUHUI_HOME: path.join(root, "home") } });
     assert.equal(selected.code, 0, selected.output);
     assert.equal(selected.stdout.includes("模式 workspace-write"), true);
-    const rejected = await runCli(["doctor", "--mode", "full"], { cwd: root });
-    assert.equal(rejected.code, 2, rejected.output);
-    assert.equal(rejected.stderr.includes(phase1ModeText), true);
+    const opened = await runCli(["doctor", "--mode", "full"], { cwd: root, env: { RUHUI_HOME: path.join(root, "home") } });
+    assert.equal(opened.code, 0, opened.output);
+    assert.equal(opened.stdout.includes("模式 full"), true);
+    assert.equal(opened.stdout.includes(fullModeNote), true);
+    assert.equal(opened.stdout.includes("内核沙箱"), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

@@ -65,7 +65,7 @@ test("plan 模式的 run 返回最终文本，stream 交出成对的工具事件
   }
 });
 
-test("ask_user 只请求回答，full 不能通过 SDK 放行", async () => {
+test("ask_user 只请求回答", async () => {
   const fixture = stage();
   try {
     const asking = new Agent({
@@ -90,10 +90,25 @@ test("ask_user 只请求回答，full 不能通过 SDK 放行", async () => {
     assert.equal(result.status, "waiting_user");
     assert.equal(result.exitCode, 3);
     assert.equal(result.text, "摘要使用哪个标题？");
-    await assert.rejects(
-      () => new Agent({ workspace: fixture.workspace, home: fixture.home, mode: "full", script: [] }).run("看一眼"),
-      /Phase 1/,
-    );
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("default 不执行写入，full 可以写入工作区", async () => {
+  const fixture = stage();
+  try {
+    const script = [
+      { type: "tool", callId: "call_write", name: "write_file", arguments: { path: "summary.md", content: "笔记" } },
+      { type: "text", text: "结束" },
+    ];
+    const asked = await new Agent({ workspace: fixture.workspace, home: fixture.home, mode: "default", script }).run("写摘要");
+    assert.equal(asked.exitCode, 0);
+    assert.equal(asked.status, "completed");
+    assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
+    const wrote = await new Agent({ workspace: fixture.workspace, home: fixture.home, mode: "full", script }).run("写摘要");
+    assert.equal(wrote.exitCode, 0);
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, "summary.md"), "utf8"), "笔记");
   } finally {
     fixture.cleanup();
   }

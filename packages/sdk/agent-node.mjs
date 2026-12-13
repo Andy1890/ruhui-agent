@@ -13,7 +13,7 @@ import { nodePathLook } from "../sandbox/path-jail-node.mjs";
 import { createPlanHandlers, executeToolBatch, mergeMode, phase0Tools } from "../tools/dist/index.js";
 import { nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
-import { completedWriteKeys, exitCodeFor, phase1ModeText, renderDoctor, renderRun, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
+import { completedWriteKeys, exitCodeFor, renderDoctor, renderRun, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
 
 const schema = loadSchema(fileURLToPath(new URL("../../schema/config.schema.json", import.meta.url)));
 const budgetKeys = ["maxModelCalls", "maxToolCalls", "maxInputTokens", "maxOutputTokens", "wallClockMs"];
@@ -319,9 +319,6 @@ async function runObserved(options, task, onEvent) {
   if (typeof task !== "string" || task.trim() === "") {
     throw new Error("任务不能为空。");
   }
-  if (options.mode === "default" || options.mode === "full") {
-    throw new Error(phase1ModeText);
-  }
   const env = options.env ?? {};
   const home = typeof options.home === "string" && options.home.trim() !== "" ? path.resolve(options.home) : homeDirectory(env);
   const source = nodeInstructionSource();
@@ -502,9 +499,6 @@ function readConfig(file, label) {
     parsed = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch {
     return { ok: false, text: `${label}不是合法 JSON。` };
-  }
-  if (parsed && typeof parsed === "object" && (parsed.mode === "default" || parsed.mode === "full")) {
-    return { ok: false, text: phase1ModeText };
   }
   const errors = validateConfig(schema, parsed);
   if (errors.length > 0) {

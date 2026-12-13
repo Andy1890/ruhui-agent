@@ -1,24 +1,29 @@
 export const runtimeVersion = "0.0.0";
 
-export const phase1ModeText = "default 和 full 将在 Phase 1 提供。";
+export const fullModeNote = "full 不关闭路径监禁，也不关闭危险命令拒绝。";
 
 export const usageText = [
   "用法：",
-  "ruhui run [--mode plan|workspace-write] [--max-tool-calls N] \"<任务>\"",
+  "ruhui run [--mode plan|default|workspace-write|full] [--max-tool-calls N] \"<任务>\"",
   "ruhui resume <sessionId>",
   "ruhui doctor",
   "",
-  "省略 --mode 时使用 plan。default 和 full 将在 Phase 1 提供。",
+  "省略 --mode 时使用 plan。标准输出不是终端时也不会改成 full。",
+  fullModeNote,
+  "default 的写入和命令需要审批。审批尚未接入，这些调用不会执行。",
 ].join("\n");
 
 const sessionIdPattern = /^ses_[A-Za-z0-9_]+$/;
+const sessionModes = ["plan", "default", "workspace-write", "full"] as const;
+const modeRank: Record<SessionMode, number> = { plan: 0, default: 1, "workspace-write": 2, full: 3 };
+const modeText = "模式必须是 plan、default、workspace-write 或 full。";
 
-export type Phase0Mode = "plan" | "workspace-write";
+export type SessionMode = (typeof sessionModes)[number];
 
 export type CliCommand =
   | { kind: "usage"; exitCode: 2; text: string }
-  | { kind: "doctor"; mode?: Phase0Mode }
-  | { kind: "run"; mode?: Phase0Mode; task: string; sessionId?: string; maxToolCalls?: number }
+  | { kind: "doctor"; mode?: SessionMode }
+  | { kind: "run"; mode?: SessionMode; task: string; sessionId?: string; maxToolCalls?: number }
   | { kind: "resume"; sessionId: string };
 
 export type ShownTool = {
@@ -46,33 +51,34 @@ export function parseCommand(argv: readonly string[]): CliCommand {
 }
 
 export function resolveMode(input: {
-  cli?: Phase0Mode;
+  cli?: string;
   user?: string;
   project?: string;
-}): { ok: true; mode: Phase0Mode } | { ok: false; text: string } {
-  for (const value of [input.user, input.project]) {
-    if (value === undefined) {
-      continue;
-    }
-    if (value === "default" || value === "full") {
-      return { ok: false, text: phase1ModeText };
-    }
-    if (value !== "plan" && value !== "workspace-write") {
-      return { ok: false, text: "模式必须是 plan 或 workspace-write。" };
-    }
+}): { ok: true; mode: SessionMode } | { ok: false; text: string } {
+  const cli = readMode(input.cli);
+  if (!cli.ok) {
+    return cli;
   }
-  if (input.cli) {
-    return { ok: true, mode: input.cli };
+  const user = readMode(input.user);
+  if (!user.ok) {
+    return user;
   }
-  let mode: Phase0Mode = input.user === "workspace-write" ? "workspace-write" : "plan";
-  if (input.project === "plan") {
-    mode = "plan";
+  const project = readMode(input.project);
+  if (!project.ok) {
+    return project;
+  }
+  if (cli.mode) {
+    return { ok: true, mode: cli.mode };
+  }
+  let mode: SessionMode = user.mode ?? "plan";
+  if (project.mode && modeRank[project.mode] < modeRank[mode]) {
+    mode = project.mode;
   }
   return { ok: true, mode };
 }
 
 export function renderDoctor(input: { version: string; workspaceRoot: string; mode: string; sandbox: string }): string {
-  return [`版本 ${input.version}`, `工作区 ${input.workspaceRoot}`, `模式 ${input.mode}`, `沙箱 ${input.sandbox}`].join("\n");
+  return [`版本 ${input.version}`, `工作区 ${input.workspaceRoot}`, `模式 ${input.mode}`, `沙箱 ${input.sandbox}`, fullModeNote].join("\n");
 }
 
 export function renderRun(input: {
@@ -217,10 +223,10 @@ function parseResume(argv: readonly string[]): CliCommand {
 }
 
 function readOptions(argv: readonly string[], allow: { mode: boolean; budget: boolean; session: boolean }):
-  | { ok: true; positionals: string[]; mode?: Phase0Mode; maxToolCalls?: number; session?: string }
+  | { ok: true; positionals: string[]; mode?: SessionMode; maxToolCalls?: number; session?: string }
   | { ok: false; text?: string } {
   const positionals: string[] = [];
-  let mode: Phase0Mode | undefined;
+  let mode: SessionMode | undefined;
   let maxToolCalls: number | undefined;
   let session: string | undefined;
   for (let index = 0; index < argv.length; index += 1) {
@@ -240,13 +246,11 @@ function readOptions(argv: readonly string[], allow: { mode: boolean; budget: bo
       return { ok: false };
     }
     if (name === "mode" && allow.mode) {
-      if (value === "default" || value === "full") {
-        return { ok: false, text: phase1ModeText };
+      const selected = readMode(value);
+      if (!selected.ok || !selected.mode) {
+        return { ok: false, text: modeText };
       }
-      if (value !== "plan" && value !== "workspace-write") {
-        return { ok: false, text: "模式必须是 plan 或 workspace-write。" };
-      }
-      mode = value;
+      mode = selected.mode;
       continue;
     }
     if (name === "max-tool-calls" && allow.budget) {
@@ -266,6 +270,16 @@ function readOptions(argv: readonly string[], allow: { mode: boolean; budget: bo
     return { ok: false };
   }
   return { ok: true, positionals, mode, maxToolCalls, session };
+}
+
+function readMode(value: string | undefined): { ok: true; mode?: SessionMode } | { ok: false; text: string } {
+  if (value === undefined) {
+    return { ok: true };
+  }
+  if ((sessionModes as readonly string[]).includes(value)) {
+    return { ok: true, mode: value as SessionMode };
+  }
+  return { ok: false, text: modeText };
 }
 
 function usage(lead?: string): CliCommand {

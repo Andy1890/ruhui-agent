@@ -2,8 +2,8 @@ import { parseBudget, type Budget, type Consumed } from "./budget.js";
 import { fail, ok, type Result } from "./result.js";
 import { sessionIdPattern, turnIdPattern } from "./schema-version.js";
 
-export const phase0Modes = ["plan", "workspace-write"] as const;
-export type Phase0Mode = (typeof phase0Modes)[number];
+export const sessionModes = ["plan", "default", "workspace-write", "full"] as const;
+export type SessionMode = (typeof sessionModes)[number];
 
 export const turnStatuses = [
   "running",
@@ -22,7 +22,7 @@ export type Turn = {
   sessionId: string;
   input: UserInput;
   status: TurnStatus;
-  mode: Phase0Mode;
+  mode: SessionMode;
   budget: Budget;
   consumed: Consumed;
 };
@@ -36,8 +36,8 @@ export type TurnInput = {
   status?: string;
 };
 
-export function parseMode(value: unknown): Result<Phase0Mode> {
-  if (value === "plan" || value === "workspace-write") {
+export function parseMode(value: unknown): Result<SessionMode> {
+  if (value === "plan" || value === "default" || value === "workspace-write" || value === "full") {
     return ok(value);
   }
   return fail("mode");

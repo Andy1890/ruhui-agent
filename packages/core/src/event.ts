@@ -1,7 +1,7 @@
 import { parseBudget, parseConsumed, type Budget, type Consumed } from "./budget.js";
 import { fail, ok, type Result } from "./result.js";
 import { callIdPattern, schemaVersion, sessionIdPattern, turnIdPattern, utcTimePattern } from "./schema-version.js";
-import { parseMode, type Phase0Mode, type UserInput } from "./turn.js";
+import { parseMode, type SessionMode, type UserInput } from "./turn.js";
 import { isToolName, parseToolResult, type ToolResult } from "./tool-result.js";
 
 export const rolloutEventTypes = [
@@ -18,7 +18,7 @@ export type CompletedStatus = (typeof completedStatuses)[number];
 
 export type TurnStartedPayload = {
   input: UserInput;
-  mode: Phase0Mode;
+  mode: SessionMode;
   budget: Budget;
 };
 

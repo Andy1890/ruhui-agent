@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://rh.pub/schemas/pub.rh.agent/config-phase0.json",
-  "title": "pub.rh.agent Phase 0 配置",
-  "description": "Phase 0 只接受 plan 与 workspace-write。mode 为 default 或 full 时校验失败。项目配置把 mode 升成更宽模式的合并规则在 Phase 1 实现；本 Schema 先拒绝这两种尚不存在的模式，并拒绝未知字段。",
+  "$id": "https://rh.pub/schemas/pub.rh.agent/config.json",
+  "title": "pub.rh.agent 配置",
+  "description": "接受 plan、default、workspace-write、full。项目配置里更宽的模式由运行时合并时忽略，不能把 plan 放宽，也不能把任何模式升成 full。省略模式仍是 plan。本 Schema 拒绝未知字段。",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -30,8 +30,8 @@
       }
     },
     "mode": {
-      "description": "default 和 full 不属于 Phase 0。项目文件不能借助这两个值放宽用户配置。",
-      "enum": ["plan", "workspace-write"]
+      "description": "四种模式都合法。项目文件写成更宽的模式时，合并仍然保持更严的那一侧。full 不关闭路径监禁，也不关闭危险命令拒绝。",
+      "enum": ["plan", "default", "workspace-write", "full"]
     },
     "budget": {
       "type": "object",

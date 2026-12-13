@@ -2,8 +2,8 @@ import { commandDangerHint } from "./command.js";
 import type { RegisteredTool } from "./registry.js";
 
 export type PolicyDecision = {
-  decision: "allow" | "deny";
-  step: 1 | 2 | 4;
+  decision: "allow" | "deny" | "ask";
+  step: 1 | 2 | 4 | 5;
   hint: string;
 };
 
@@ -19,31 +19,42 @@ export type PolicyContext = {
   resolve?: (requested: string) => { allowed: boolean };
 };
 
+export const sessionModes = ["plan", "default", "workspace-write", "full"] as const;
+export type SessionMode = (typeof sessionModes)[number];
+
+const modeRank: Record<SessionMode, number> = {
+  plan: 0,
+  default: 1,
+  "workspace-write": 2,
+  full: 3,
+};
+
 const planAllowed = new Set(["read_file", "list_dir", "search_files", "update_plan", "ask_user"]);
-const phase1ModeText = "default 和 full 将在 Phase 1 提供。";
+const modeText = "模式必须是 plan、default、workspace-write 或 full。";
 
 export function mergeMode(input: {
   cli?: string;
   user?: string;
   project?: string;
-}): { ok: true; mode: "plan" | "workspace-write" } | { ok: false; text: string } {
-  for (const value of [input.cli, input.user, input.project]) {
-    if (value === undefined) {
-      continue;
-    }
-    if (value === "default" || value === "full") {
-      return { ok: false, text: phase1ModeText };
-    }
-    if (value !== "plan" && value !== "workspace-write") {
-      return { ok: false, text: "模式必须是 plan 或 workspace-write。" };
-    }
+}): { ok: true; mode: SessionMode } | { ok: false; text: string } {
+  const cli = readMode(input.cli);
+  if (!cli.ok) {
+    return cli;
   }
-  if (input.cli === "plan" || input.cli === "workspace-write") {
-    return { ok: true, mode: input.cli };
+  const user = readMode(input.user);
+  if (!user.ok) {
+    return user;
   }
-  let mode: "plan" | "workspace-write" = input.user === "workspace-write" ? "workspace-write" : "plan";
-  if (input.project === "plan") {
-    mode = "plan";
+  const project = readMode(input.project);
+  if (!project.ok) {
+    return project;
+  }
+  if (cli.mode) {
+    return { ok: true, mode: cli.mode };
+  }
+  let mode: SessionMode = user.mode ?? "plan";
+  if (project.mode && modeRank[project.mode] < modeRank[mode]) {
+    mode = project.mode;
   }
   return { ok: true, mode };
 }
@@ -59,17 +70,44 @@ export function decideToolPolicy(mode: string, tool: RegisteredTool, context: Po
       return deny(2, danger);
     }
   }
-  if (mode !== "plan" && mode !== "workspace-write") {
-    return deny(4, `模式 ${mode} 在 Phase 0 不可用。请改用 --mode workspace-write。`);
+  if (!isSessionMode(mode)) {
+    return deny(4, modeText);
   }
-  if (tool.permissions.includes("network")) {
-    return deny(4, `拒绝执行 ${tool.name}：Phase 0 不提供网络。`);
-  }
-  if (mode === "plan" && !planAllowed.has(tool.name)) {
-    const kind = tool.permissions.includes("write") ? "写入" : "命令";
+  const writes = tool.permissions.includes("write");
+  const executes = tool.permissions.includes("execute");
+  const network = tool.permissions.includes("network");
+  if (mode === "plan") {
+    if (planAllowed.has(tool.name)) {
+      return allow();
+    }
+    if (network) {
+      return deny(4, `拒绝执行 ${tool.name}：当前模式 plan 不提供网络。`);
+    }
+    const kind = writes ? "写入" : "命令";
     return deny(4, `拒绝执行 ${tool.name}：当前模式 plan 不允许${kind}。请改用 --mode workspace-write。`);
   }
-  return { decision: "allow", step: 4, hint: "" };
+  if (network) {
+    return ask(`当前模式 ${mode} 需要审批后才能使用网络。调用未执行。`);
+  }
+  if (mode === "default" && (writes || executes)) {
+    const kind = writes ? "写入" : "执行命令";
+    return ask(`当前模式 default 需要审批后才能${kind}。调用未执行。`);
+  }
+  return allow();
+}
+
+function readMode(value: string | undefined): { ok: true; mode?: SessionMode } | { ok: false; text: string } {
+  if (value === undefined) {
+    return { ok: true };
+  }
+  if (isSessionMode(value)) {
+    return { ok: true, mode: value };
+  }
+  return { ok: false, text: modeText };
+}
+
+function isSessionMode(value: string): value is SessionMode {
+  return (sessionModes as readonly string[]).includes(value);
 }
 
 function explicitDeny(tool: string, rules: readonly PolicyRule[]): string | null {
@@ -81,6 +119,14 @@ function explicitDeny(tool: string, rules: readonly PolicyRule[]): string | null
     }
   }
   return null;
+}
+
+function allow(): PolicyDecision {
+  return { decision: "allow", step: 4, hint: "" };
+}
+
+function ask(hint: string): PolicyDecision {
+  return { decision: "ask", step: 5, hint };
 }
 
 function deny(step: 1 | 2 | 4, hint: string): PolicyDecision {
