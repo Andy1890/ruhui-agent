@@ -10,7 +10,7 @@ export const usageText = [
   "",
   "省略 --mode 时使用 plan。标准输出不是终端时也不会改成 full。",
   fullModeNote,
-  "default 的写入和命令需要审批。没有回答时停在 waiting_approval，退出码 3，不执行。",
+  "交互终端用 y、n 或 session 回答。没有回答或其他输入时停在 waiting_approval，退出码 3，不执行。",
 ].join("\n");
 
 const sessionIdPattern = /^ses_[A-Za-z0-9_]+$/;
@@ -81,6 +81,35 @@ export function renderDoctor(input: { version: string; workspaceRoot: string; mo
   return [`版本 ${input.version}`, `工作区 ${input.workspaceRoot}`, `模式 ${input.mode}`, `沙箱 ${input.sandbox}`, fullModeNote].join("\n");
 }
 
+export function renderRunHeader(input: {
+  sessionId: string;
+  workspaceRoot: string;
+  mode: string;
+  sandbox: string;
+  resumedFrom?: number;
+}): string {
+  if (input.resumedFrom !== undefined) {
+    return `已恢复会话 ${input.sessionId}，从 seq=${input.resumedFrom} 继续。`;
+  }
+  return [`会话 ${input.sessionId}`, `工作区 ${input.workspaceRoot}`, `模式 ${input.mode}`, `沙箱 ${input.sandbox}`].join("\n");
+}
+
+export function renderRunClosing(sessionId: string, text: string, stop: string): string {
+  return stop === "interrupted" ? `已中断。会话 ${sessionId} 可恢复。` : text;
+}
+
+export function renderApprovalPrompt(input: {
+  name: string;
+  arguments?: Record<string, unknown>;
+  permission: string;
+  hash: string;
+  summary: string;
+}): string {
+  const args = formatArgs(input.name, input.arguments ?? {});
+  const head = args === "" ? input.name : `${input.name} ${args}`;
+  return [`需要审批 ${head}`, `  权限 ${input.permission}`, `  哈希 ${input.hash}`, `  摘要 ${input.summary}`, "请回答 y、n 或 session。"].join("\n");
+}
+
 export function renderRun(input: {
   sessionId: string;
   workspaceRoot: string;
@@ -91,11 +120,8 @@ export function renderRun(input: {
   stop: string;
   resumedFrom?: number;
 }): string {
-  const header = input.resumedFrom === undefined
-    ? [`会话 ${input.sessionId}`, `工作区 ${input.workspaceRoot}`, `模式 ${input.mode}`, `沙箱 ${input.sandbox}`].join("\n")
-    : `已恢复会话 ${input.sessionId}，从 seq=${input.resumedFrom} 继续。`;
-  const text = input.stop === "interrupted" ? `已中断。会话 ${input.sessionId} 可恢复。` : input.text;
-  return [header, ...input.tools.map(renderTool), text].filter((part) => part !== "").join("\n\n");
+  const text = renderRunClosing(input.sessionId, input.text, input.stop);
+  return [renderRunHeader(input), ...input.tools.map(renderShownTool), text].filter((part) => part !== "").join("\n\n");
 }
 
 export function completedWriteKeys(events: readonly { type: string; payload: unknown }[]): string[] {
@@ -138,7 +164,7 @@ export function writeTarget(args: Record<string, unknown>): string {
   return typeof args.path === "string" ? normalizeTarget(args.path) : "";
 }
 
-function renderTool(tool: ShownTool): string {
+export function renderShownTool(tool: ShownTool): string {
   if (tool.status === "error" && tool.name === "write_file" && tool.text.includes("缺少 content")) {
     return "write_file 失败：缺少字段 content。文件未被写入。";
   }

@@ -14,7 +14,7 @@ import { nodePathLook } from "../sandbox/path-jail-node.mjs";
 import { createPlanHandlers, executeToolBatch, mergeMode, phase0Tools, resolveToolName } from "../tools/dist/index.js";
 import { nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
-import { completedWriteKeys, exitCodeFor, renderDoctor, renderRun, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
+import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
 
 const schema = loadSchema(fileURLToPath(new URL("../../schema/config.schema.json", import.meta.url)));
 const budgetKeys = ["maxModelCalls", "maxToolCalls", "maxInputTokens", "maxOutputTokens", "wallClockMs"];
@@ -27,6 +27,8 @@ export async function executeCommand(command, options) {
     signal: options.signal,
     home: homeDirectory(options.env ?? {}),
     source: nodeInstructionSource(),
+    stdout: options.stdout,
+    approve: options.approve,
   };
   try {
     if (command.kind === "doctor") {
@@ -105,6 +107,8 @@ async function runTask(command, io) {
     task: command.task,
     prior: [],
     resumedFrom: undefined,
+    approve: io.approve,
+    stdout: io.stdout,
   });
 }
 
@@ -163,6 +167,8 @@ async function resumeTask(command, io) {
       task: payload.input.text,
       prior: events,
       resumedFrom: events[events.length - 1].seq,
+      approve: io.approve,
+      stdout: io.stdout,
     });
   } finally {
     if (rollout.handle) {
@@ -187,7 +193,17 @@ async function executeTurn(input) {
   if (!opened.ok) {
     return opened;
   }
-  const rollout = { ok: true, handle: observeRollout(opened.handle, input.onEvent) };
+  const printer = input.stdout
+    ? createTranscriptWriter(input.stdout, {
+      sessionId: input.sessionId,
+      workspaceRoot: input.workspace,
+      mode: input.mode,
+      sandbox: sandboxBackend,
+      resumedFrom: input.resumedFrom,
+      turnId: turn.value.id,
+    })
+    : null;
+  const rollout = { ok: true, handle: printer ? transcriptRollout(opened.handle, printer) : observeRollout(opened.handle, input.onEvent) };
   try {
     const assembled = assembleContext({
       profile: input.provider.profile,
@@ -219,6 +235,10 @@ async function executeTurn(input) {
       context: { system: assembled.system },
       approve: input.approve,
     });
+    if (printer) {
+      printer.finish(result.text, result.stop);
+      return { exitCode: result.exitCode, stdout: "", stderr: "" };
+    }
     return output(result.exitCode, renderRun({
       sessionId: input.sessionId,
       workspaceRoot: input.workspace,
@@ -257,6 +277,96 @@ function observeRollout(handle, onEvent) {
       handle.release();
     },
   };
+}
+
+function transcriptRollout(handle, printer) {
+  return {
+    get read() {
+      return handle.read;
+    },
+    append(input) {
+      const written = handle.append(input);
+      if (written.ok) {
+        printer.observe(written.value);
+      }
+      return written;
+    },
+    release() {
+      handle.release();
+    },
+  };
+}
+
+function createTranscriptWriter(stream, meta) {
+  const started = new Map();
+  const parts = [renderRunHeader(meta)];
+  let flushed = 0;
+  let asked = false;
+  let endedWithNewline = false;
+  function flush(endNewline) {
+    if (flushed < parts.length) {
+      const chunk = parts.slice(flushed).join("\n\n");
+      const prefix = flushed === 0 ? "" : endedWithNewline ? "\n" : "\n\n";
+      stream.write(prefix + chunk);
+      flushed = parts.length;
+      endedWithNewline = false;
+    }
+    if (endNewline && !endedWithNewline) {
+      stream.write("\n");
+      endedWithNewline = true;
+    }
+  }
+  return {
+    observe(event) {
+      if (event.turnId !== meta.turnId) {
+        return;
+      }
+      if (event.type === "tool.started") {
+        started.set(event.payload.callId, event.payload.arguments ?? {});
+        return;
+      }
+      if (event.type === "approval.requested") {
+        parts.push(renderApprovalPrompt(event.payload));
+        asked = true;
+        flush(true);
+        return;
+      }
+      if (event.type === "tool.finished") {
+        const line = shownLine(event, started);
+        if (line !== "") {
+          parts.push(line);
+        }
+      }
+    },
+    finish(text, stop) {
+      const closing = renderRunClosing(meta.sessionId, text, stop);
+      if (asked && stop === "approval_denied") {
+        stream.write(`${closing}\n`);
+        return;
+      }
+      if (asked && (closing === "" || closing.startsWith("需要审批"))) {
+        flush(true);
+        return;
+      }
+      if (closing !== "") {
+        parts.push(closing);
+      }
+      flush(true);
+    },
+  };
+}
+
+function shownLine(event, started) {
+  const known = started.has(event.payload.callId);
+  if (!known && event.payload.result?.status === "denied") {
+    return "";
+  }
+  return renderShownTool({
+    name: event.payload.name,
+    arguments: started.get(event.payload.callId) ?? {},
+    status: event.payload.result?.status ?? "",
+    text: visibleText(event.payload.result ?? {}),
+  });
 }
 
 export class Agent {

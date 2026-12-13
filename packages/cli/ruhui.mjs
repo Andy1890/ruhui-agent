@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { cliApprove } from "./approve.mjs";
 import { parseCommand } from "../sdk/dist/index.js";
 import { executeCommand } from "../sdk/agent-node.mjs";
 
@@ -18,6 +19,8 @@ const result = await executeCommand(parsed, {
   env: process.env,
   pid: process.pid,
   signal,
+  stdout: process.stdout,
+  approve: cliApprove(process.stdin),
 });
 if (result.stdout) {
   process.stdout.write(result.stdout.endsWith("\n") ? result.stdout : `${result.stdout}\n`);

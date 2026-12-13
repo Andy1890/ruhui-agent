@@ -23,6 +23,7 @@ test("用法错误返回 2，四种模式都可以显式选择", () => {
   assert.equal(parseCommand(["doctor", "--mode", "default"]).mode, "default");
   assert.equal(parseCommand(["--help"]).text.includes(fullModeNote), true);
   assert.equal(parseCommand(["--help"]).text.includes("也不会改成 full"), true);
+  assert.equal(parseCommand(["--help"]).text.includes("y、n 或 session"), true);
   assert.equal(parseCommand(["run", "--mode", "workspace-write", "阅读笔记"]).kind, "run");
   assert.deepEqual(resolveMode({}), { ok: true, mode: "plan" });
   assert.deepEqual(resolveMode({ project: "workspace-write" }), { ok: true, mode: "plan" });
@@ -272,6 +273,116 @@ test("ask_user 让进程以 3 退出，项目配置不能把 plan 放宽", async
   }
 });
 
+const writeHash = "8a6cc3668846d88c8c2d70d22341883bd64f9e896e68e4bdea62a6381131a707";
+const commandHash = "234243e15ec12125ab59fac715f8e5bae1890f409b7d4409a78ac21b407a678f";
+const promptLine = "请回答 y、n 或 session。";
+
+test("y 放行一次写入，摘要包含三则事实", async () => {
+  const fixture = await stage();
+  try {
+    const script = writeScript(fixture.home, "approval.json", notesScript(summaryBody, finalText));
+    const result = await runCli(["run", "--mode", "default", "--session", "ses_note_approval", "阅读本目录的笔记，生成 summary.md"], {
+      cwd: fixture.workspace,
+      env: scripted(fixture.home, script),
+      input: "y\n",
+    });
+    assert.equal(result.code, 0, result.output);
+    assert.equal(result.stdout.includes("模式 default"), true, result.stdout);
+    const promptAt = result.stdout.indexOf(promptLine);
+    const readAt = result.stdout.lastIndexOf("已读取");
+    const writeAt = result.stdout.indexOf("write_file path=summary.md\n  ok  已写入 summary.md");
+    assert.equal(promptAt > readAt, true, result.stdout);
+    assert.equal(result.stdout.slice(promptAt, writeAt), `${promptLine}\n\n`, result.stdout);
+    assert.equal(result.stdout.includes(`哈希 ${writeHash}`), true, result.stdout);
+    assert.equal(result.stdout.includes("权限 write"), true);
+    assert.equal(result.stdout.includes("摘要 写入 summary.md"), true);
+    assert.equal(result.stdout.split(promptLine).length, 2, result.stdout);
+    assert.equal(result.stdout.includes(finalText), true);
+    const body = fs.readFileSync(path.join(fixture.workspace, "summary.md"), "utf8");
+    for (const fact of ["2026-12-01", "周宁", "2 万元"]) {
+      assert.equal(body.includes(fact), true, body);
+    }
+    const events = readEvents(fixture.home, "ses_note_approval");
+    const requested = events.findIndex((event) => event.type === "approval.requested");
+    const responded = events.findIndex((event) => event.type === "approval.responded");
+    const started = events.findIndex((event) => event.type === "tool.started" && event.payload.name === "write_file");
+    const completed = events.findIndex((event) => event.type === "turn.completed");
+    assert.equal(requested < responded && responded < started && started < completed, true, events.map((event) => event.type).join(","));
+    assert.equal(events[requested].payload.hash, writeHash);
+    assert.equal(events[responded].payload.decision, "allow_once");
+    assert.equal(events.slice(0, requested).some((event) => event.type === "turn.completed"), false);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("n 拒绝命令，进程不启动", async () => {
+  const fixture = await stage();
+  try {
+    const script = writeScript(fixture.home, "deny.json", [
+      { type: "tool", callId: "call_node", name: "execute_command", arguments: { args: ["node", "--version"] } },
+    ]);
+    const result = await runCli(["run", "--mode", "default", "--session", "ses_command_deny", "查看当前 Node 版本"], {
+      cwd: fixture.workspace,
+      env: scripted(fixture.home, script),
+      input: "n\n",
+    });
+    assert.equal(result.code, 3, result.output);
+    const promptAt = result.stdout.indexOf(promptLine);
+    assert.equal(result.stdout.slice(promptAt), `${promptLine}\n审批已拒绝。命令未执行。\n`, result.stdout);
+    assert.equal(result.stdout.includes('需要审批 execute_command args=["node","--version"]'), true, result.stdout);
+    assert.equal(result.stdout.includes("权限 execute"), true);
+    assert.equal(result.stdout.includes(`哈希 ${commandHash}`), true);
+    assert.equal(result.stdout.includes("摘要 执行 node --version"), true);
+    assert.equal(result.stdout.includes("  ok  "), false);
+    const events = readEvents(fixture.home, "ses_command_deny");
+    assert.equal(events.some((event) => event.type === "tool.started"), false);
+    assert.equal(events.some((event) => event.type === "turn.completed"), false);
+    const finished = events.find((event) => event.type === "tool.finished");
+    assert.equal(finished.payload.result.status, "denied");
+    assert.equal(finished.payload.result.correctiveHint, "审批已拒绝。命令未执行。");
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("其他输入不放行，session 只询问一次同一哈希", async () => {
+  const fixture = await stage();
+  try {
+    const rejected = writeScript(fixture.home, "other.json", [
+      { type: "tool", callId: "call_write", name: "write_file", arguments: { path: "summary.md", content: summaryBody } },
+    ]);
+    const other = await runCli(["run", "--mode", "default", "--session", "ses_other", "写入摘要"], {
+      cwd: fixture.workspace,
+      env: scripted(fixture.home, rejected),
+      input: "Y\n",
+    });
+    assert.equal(other.code, 3, other.output);
+    assert.equal(other.stdout.includes(promptLine), true, other.stdout);
+    assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
+    assert.equal(readEvents(fixture.home, "ses_other").some((event) => event.type === "approval.responded"), false);
+    const twice = writeScript(fixture.home, "session.json", [
+      { type: "tool", callId: "call_write_a", name: "write_file", arguments: { path: "summary.md", content: "一次\n" } },
+      { type: "tool", callId: "call_write_b", name: "write_file", arguments: { path: "summary.md", content: "一次\n" } },
+      { type: "text", text: "写了两次。" },
+    ]);
+    const allowed = await runCli(["run", "--mode", "default", "--session", "ses_session_grant", "写入两次"], {
+      cwd: fixture.workspace,
+      env: scripted(fixture.home, twice),
+      input: "session\n",
+    });
+    assert.equal(allowed.code, 0, allowed.output);
+    assert.equal(allowed.stdout.split(promptLine).length, 2, allowed.stdout);
+    assert.equal(allowed.stdout.includes("写了两次。"), true);
+    const events = readEvents(fixture.home, "ses_session_grant");
+    assert.equal(events.filter((event) => event.type === "approval.requested").length, 1);
+    assert.equal(events.filter((event) => event.type === "approval.responded" && event.payload.decision === "allow_session").length, 1);
+    assert.equal(events.filter((event) => event.type === "tool.started" && event.payload.name === "write_file").length, 2);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 test("没有回答时停在 waiting_approval，恢复后审批仍挂起", async () => {
   const fixture = await stage();
   try {
@@ -363,7 +474,9 @@ async function runCli(args, options) {
     cwd: options.cwd,
     env: { ...process.env, ...options.env },
     windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
   });
+  child.stdin.end(typeof options.input === "string" ? options.input : "");
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8");
