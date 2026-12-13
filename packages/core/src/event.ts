@@ -1,3 +1,4 @@
+import { isApprovalDecision } from "./approval.js";
 import { parseBudget, parseConsumed, type Budget, type Consumed } from "./budget.js";
 import { fail, ok, type Result } from "./result.js";
 import { callIdPattern, schemaVersion, sessionIdPattern, turnIdPattern, utcTimePattern } from "./schema-version.js";
@@ -9,6 +10,8 @@ export const rolloutEventTypes = [
   "tool.started",
   "tool.finished",
   "user.requested",
+  "approval.requested",
+  "approval.responded",
   "turn.completed",
 ] as const;
 export type RolloutEventType = (typeof rolloutEventTypes)[number];
@@ -40,6 +43,24 @@ export type UserRequestedPayload = {
   question: string;
 };
 
+export type ApprovalRequestedPayload = {
+  callId: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  canonical: string;
+  path: string;
+  permission: string;
+  hash: string;
+  summary: string;
+};
+
+export type ApprovalRespondedPayload = {
+  callId: string;
+  name: string;
+  hash: string;
+  decision: "allow_once" | "allow_session" | "deny";
+};
+
 export type TurnCompletedPayload = {
   status: CompletedStatus;
   text: string;
@@ -51,6 +72,8 @@ export type RolloutPayload =
   | ToolStartedPayload
   | ToolFinishedPayload
   | UserRequestedPayload
+  | ApprovalRequestedPayload
+  | ApprovalRespondedPayload
   | TurnCompletedPayload;
 
 export type RolloutEvent = {
@@ -91,7 +114,13 @@ function parsePayload(type: RolloutEventType, value: unknown): Result<RolloutPay
     }
     return ok({ input: { text: input.value.text }, mode: mode.value, budget: budget.value });
   }
-  if (type === "tool.started" || type === "tool.finished" || type === "user.requested") {
+  if (
+    type === "tool.started" ||
+    type === "tool.finished" ||
+    type === "user.requested" ||
+    type === "approval.requested" ||
+    type === "approval.responded"
+  ) {
     if (typeof payload.callId !== "string" || !callIdPattern.test(payload.callId)) {
       return fail("call-id");
     }
@@ -134,6 +163,12 @@ function parsePayload(type: RolloutEventType, value: unknown): Result<RolloutPay
     }
     return ok({ callId: payload.callId as string, question: payload.question });
   }
+  if (type === "approval.requested") {
+    return parseApprovalRequested(payload);
+  }
+  if (type === "approval.responded") {
+    return parseApprovalResponded(payload);
+  }
   if (typeof payload.status !== "string" || !completedStatuses.includes(payload.status as CompletedStatus)) {
     return fail("turn-status");
   }
@@ -145,6 +180,62 @@ function parsePayload(type: RolloutEventType, value: unknown): Result<RolloutPay
     return consumed;
   }
   return ok({ status: payload.status as CompletedStatus, text: payload.text, consumed: consumed.value });
+}
+
+const approvalHashPattern = /^[0-9a-f]{64}$/;
+const approvalPermissions = new Set(["read", "write", "execute", "network"]);
+
+function parseApprovalRequested(payload: Record<string, unknown>): Result<ApprovalRequestedPayload> {
+  if (typeof payload.name !== "string" || !isToolName(payload.name)) {
+    return fail("tool-name");
+  }
+  const args = record(payload.arguments);
+  if (!args.ok) {
+    return fail("arguments");
+  }
+  if (typeof payload.canonical !== "string" || payload.canonical === "") {
+    return fail("canonical");
+  }
+  if (typeof payload.path !== "string" || payload.path === "") {
+    return fail("path");
+  }
+  if (typeof payload.permission !== "string" || !approvalPermissions.has(payload.permission)) {
+    return fail("permission");
+  }
+  if (typeof payload.hash !== "string" || !approvalHashPattern.test(payload.hash)) {
+    return fail("hash");
+  }
+  if (typeof payload.summary !== "string" || payload.summary.trim() === "") {
+    return fail("summary");
+  }
+  return ok({
+    callId: payload.callId as string,
+    name: payload.name,
+    arguments: args.value,
+    canonical: payload.canonical,
+    path: payload.path,
+    permission: payload.permission,
+    hash: payload.hash,
+    summary: payload.summary,
+  });
+}
+
+function parseApprovalResponded(payload: Record<string, unknown>): Result<ApprovalRespondedPayload> {
+  if (typeof payload.name !== "string" || !isToolName(payload.name)) {
+    return fail("tool-name");
+  }
+  if (typeof payload.hash !== "string" || !approvalHashPattern.test(payload.hash)) {
+    return fail("hash");
+  }
+  if (typeof payload.decision !== "string" || !isApprovalDecision(payload.decision)) {
+    return fail("decision");
+  }
+  return ok({
+    callId: payload.callId as string,
+    name: payload.name,
+    hash: payload.hash,
+    decision: payload.decision,
+  });
 }
 
 export function parseRolloutEvent(value: unknown): Result<RolloutEvent> {

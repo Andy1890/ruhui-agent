@@ -8,6 +8,8 @@ export type SessionMode = (typeof sessionModes)[number];
 export const turnStatuses = [
   "running",
   "waiting_user",
+  "waiting_approval",
+  "approval_denied",
   "completed",
   "failed",
   "cancelled",

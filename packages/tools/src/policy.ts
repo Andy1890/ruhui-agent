@@ -3,7 +3,7 @@ import type { RegisteredTool } from "./registry.js";
 
 export type PolicyDecision = {
   decision: "allow" | "deny" | "ask";
-  step: 1 | 2 | 4 | 5;
+  step: 1 | 2 | 3 | 4 | 5;
   hint: string;
 };
 
@@ -13,10 +13,18 @@ export type PolicyRule = {
   tool: string;
 };
 
+export type PolicyGrant = {
+  tool: string;
+  hash: string;
+  decision: "allow_once" | "allow_session";
+};
+
 export type PolicyContext = {
   arguments?: Record<string, unknown>;
   rules?: readonly PolicyRule[];
   resolve?: (requested: string) => { allowed: boolean };
+  hash?: string;
+  grants?: readonly PolicyGrant[];
 };
 
 export const sessionModes = ["plan", "default", "workspace-write", "full"] as const;
@@ -70,6 +78,9 @@ export function decideToolPolicy(mode: string, tool: RegisteredTool, context: Po
       return deny(2, danger);
     }
   }
+  if (context.hash && (context.grants ?? []).some((grant) => grant.tool === tool.name && grant.hash === context.hash)) {
+    return permit(3);
+  }
   if (!isSessionMode(mode)) {
     return deny(4, modeText);
   }
@@ -78,7 +89,7 @@ export function decideToolPolicy(mode: string, tool: RegisteredTool, context: Po
   const network = tool.permissions.includes("network");
   if (mode === "plan") {
     if (planAllowed.has(tool.name)) {
-      return allow();
+      return permit(4);
     }
     if (network) {
       return deny(4, `拒绝执行 ${tool.name}：当前模式 plan 不提供网络。`);
@@ -93,7 +104,7 @@ export function decideToolPolicy(mode: string, tool: RegisteredTool, context: Po
     const kind = writes ? "写入" : "执行命令";
     return ask(`当前模式 default 需要审批后才能${kind}。调用未执行。`);
   }
-  return allow();
+  return permit(4);
 }
 
 function readMode(value: string | undefined): { ok: true; mode?: SessionMode } | { ok: false; text: string } {
@@ -121,8 +132,8 @@ function explicitDeny(tool: string, rules: readonly PolicyRule[]): string | null
   return null;
 }
 
-function allow(): PolicyDecision {
-  return { decision: "allow", step: 4, hint: "" };
+function permit(step: 3 | 4): PolicyDecision {
+  return { decision: "allow", step, hint: "" };
 }
 
 function ask(hint: string): PolicyDecision {

@@ -1,5 +1,5 @@
 import type { ToolResult } from "pub.rh.agent.core";
-import { decideToolPolicy, type PolicyRule } from "./policy.js";
+import { decideToolPolicy, type PolicyGrant, type PolicyRule } from "./policy.js";
 import { closestToolName, resolveToolName, type RegisteredTool } from "./registry.js";
 import { schemaProblems } from "./schema.js";
 
@@ -18,7 +18,7 @@ export type ToolCallInput = {
 export type ToolCallOutcome = {
   callId: string;
   name: string;
-  policy: { decision: "allow" | "deny" | "ask"; step?: 1 | 2 | 4 | 5 };
+  policy: { decision: "allow" | "deny" | "ask"; step?: 1 | 2 | 3 | 4 | 5 };
   result: ToolResult;
   executed: boolean;
 };
@@ -31,6 +31,9 @@ export async function executeToolBatch(input: {
   handlers: Partial<Record<string, ToolHandler>>;
   rules?: readonly PolicyRule[];
   resolve?: (requested: string) => { allowed: boolean };
+  hash?: string;
+  grants?: readonly PolicyGrant[];
+  stopBeforeHandler?: boolean;
 }): Promise<ToolCallOutcome[]> {
   const planned = input.calls.map((call) => ({ call, tool: resolveToolName(call.name) }));
   const serial = planned.some((item) => item.tool?.concurrency === "serial");
@@ -52,6 +55,9 @@ async function runCall(
     handlers: Partial<Record<string, ToolHandler>>;
     rules?: readonly PolicyRule[];
     resolve?: (requested: string) => { allowed: boolean };
+    hash?: string;
+    grants?: readonly PolicyGrant[];
+    stopBeforeHandler?: boolean;
   },
 ): Promise<ToolCallOutcome> {
   if (!tool) {
@@ -68,9 +74,17 @@ async function runCall(
     arguments: call.arguments,
     rules: input.rules,
     resolve: input.resolve,
+    hash: input.hash,
+    grants: input.grants,
   });
-  if (policy.decision === "deny" || policy.decision === "ask") {
-    return outcome(call.callId, tool.name, { decision: policy.decision, step: policy.step }, deniedResult(policy.hint), false);
+  if (policy.decision === "deny") {
+    return outcome(call.callId, tool.name, { decision: "deny", step: policy.step }, deniedResult(policy.hint), false);
+  }
+  if (policy.decision === "ask") {
+    return outcome(call.callId, tool.name, { decision: "ask", step: policy.step }, holdResult(policy.hint), false);
+  }
+  if (input.stopBeforeHandler) {
+    return outcome(call.callId, tool.name, { decision: "allow", step: policy.step }, holdResult(""), false);
   }
   const handler = input.handlers[tool.name];
   if (!handler) {
@@ -97,7 +111,7 @@ const allow = { decision: "allow" } as const;
 function outcome(
   callId: string,
   name: string,
-  policy: { decision: "allow" | "deny" | "ask"; step?: 1 | 2 | 4 | 5 },
+  policy: { decision: "allow" | "deny" | "ask"; step?: 1 | 2 | 3 | 4 | 5 },
   result: ToolResult,
   executed: boolean,
 ): ToolCallOutcome {
@@ -106,6 +120,10 @@ function outcome(
 
 function errorResult(hint: string): ToolResult {
   return { status: "error", content: [{ type: "text", text: hint }], artifacts: [], sideEffects: [], correctiveHint: hint };
+}
+
+function holdResult(hint: string): ToolResult {
+  return { status: "needs_approval", content: [{ type: "text", text: hint }], artifacts: [], sideEffects: [], correctiveHint: hint === "" ? "等待审批。" : hint };
 }
 
 function deniedResult(hint: string): ToolResult {

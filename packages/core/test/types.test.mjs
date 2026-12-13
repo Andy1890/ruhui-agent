@@ -126,7 +126,7 @@ test("事件信封拒绝未知 schemaVersion 和 Phase 0 以外的类型", () =>
   }
   assert.equal(parseRolloutEvent({ ...base, schemaVersion: 2 }).ok, false);
   assert.equal(parseRolloutEvent({ ...base, schemaVersion: 2 }).error, "schema-version");
-  assert.equal(parseRolloutEvent({ ...base, type: "approval.requested" }).error, "event-type");
+  assert.equal(parseRolloutEvent({ ...base, type: "session.deleted" }).error, "event-type");
   assert.equal(parseRolloutEvent({
     ...base,
     type: "turn.started",

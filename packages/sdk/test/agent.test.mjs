@@ -4,11 +4,21 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { approvalHash } from "../../core/approval-node.mjs";
 import { Agent } from "../agent-node.mjs";
 import { sdkEventsFor } from "../dist/index.js";
 
 const notes = fileURLToPath(new URL("../../../evals/fixtures/notes", import.meta.url));
-const protocolTypes = new Set(["turn.started", "message.delta", "tool.started", "tool.finished", "user.requested", "turn.completed"]);
+const protocolTypes = new Set([
+  "turn.started",
+  "message.delta",
+  "tool.started",
+  "tool.finished",
+  "user.requested",
+  "approval.requested",
+  "approval.responded",
+  "turn.completed",
+]);
 const finalText = "发布日期为 2026-12-01，负责人为周宁。";
 
 test("回合结束时先给出文本增量，再给出终态", () => {
@@ -103,8 +113,8 @@ test("default 不执行写入，full 可以写入工作区", async () => {
       { type: "text", text: "结束" },
     ];
     const asked = await new Agent({ workspace: fixture.workspace, home: fixture.home, mode: "default", script }).run("写摘要");
-    assert.equal(asked.exitCode, 0);
-    assert.equal(asked.status, "completed");
+    assert.equal(asked.exitCode, 3);
+    assert.equal(asked.status, "waiting_approval");
     assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
     const wrote = await new Agent({ workspace: fixture.workspace, home: fixture.home, mode: "full", script }).run("写摘要");
     assert.equal(wrote.exitCode, 0);
@@ -113,6 +123,121 @@ test("default 不执行写入，full 可以写入工作区", async () => {
     fixture.cleanup();
   }
 });
+
+test("allow_once 写入，拒绝和错误哈希都不执行", async () => {
+  const fixture = stage();
+  try {
+    const content = "笔记";
+    const args = { path: "summary.md", content };
+    const hash = approvalHash("write_file", args);
+    const script = [
+      { type: "tool", callId: "call_write", name: "write_file", arguments: args },
+      { type: "text", text: "结束" },
+    ];
+    const allowed = [];
+    for await (const event of new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      script,
+      approve: (request) => ({ hash: request.hash, decision: "allow_once" }),
+    }).stream("写摘要")) {
+      allowed.push(event);
+    }
+    const requestedAt = allowed.findIndex((event) => event.type === "approval.requested");
+    const respondedAt = allowed.findIndex((event) => event.type === "approval.responded");
+    const startedAt = allowed.findIndex((event) => event.type === "tool.started" && event.name === "write_file");
+    assert.equal(requestedAt >= 0 && respondedAt > requestedAt && startedAt > respondedAt, true);
+    assert.equal(allowed[requestedAt].hash, hash);
+    assert.equal(allowed[requestedAt].permission, "write");
+    assert.equal(allowed[requestedAt].summary, "写入 summary.md");
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, "summary.md"), "utf8"), content);
+    assert.equal(allowed.some((event) => event.type === "turn.completed"), true);
+
+    fs.rmSync(path.join(fixture.workspace, "summary.md"));
+    const denied = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      sessionId: "ses_command_deny",
+      script: [{ type: "tool", callId: "call_node", name: "execute_command", arguments: { args: ["node", "--version"] } }],
+      approve: (request) => ({ hash: request.hash, decision: "deny" }),
+    }).run("查看当前 Node 版本");
+    assert.equal(denied.exitCode, 3);
+    assert.equal(denied.status, "approval_denied");
+    assert.equal(denied.text, "审批已拒绝。命令未执行。");
+    const deniedEvents = readEvents(fixture.home, "ses_command_deny");
+    assert.equal(deniedEvents.some((event) => event.type === "tool.started"), false);
+    assert.equal(deniedEvents.some((event) => event.type === "turn.completed"), false);
+    assert.equal(deniedEvents.some((event) => event.type === "tool.finished" && event.payload.result.status === "denied"), true);
+    assert.equal(approvalHash("execute_command", { args: ["node", "--version"] }), "234243e15ec12125ab59fac715f8e5bae1890f409b7d4409a78ac21b407a678f");
+
+    const mismatch = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      script,
+      approve: () => ({ hash: "0".repeat(64), decision: "allow_once" }),
+    }).run("再写一次");
+    assert.equal(mismatch.status, "waiting_approval");
+    assert.equal(mismatch.exitCode, 3);
+    assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("allow_session 覆盖同一哈希，allow_once 只放行一次", async () => {
+  const fixture = stage();
+  try {
+    const args = { path: "summary.md", content: "同一份" };
+    const twice = [
+      { type: "tool", callId: "call_write_a", name: "write_file", arguments: args },
+      { type: "tool", callId: "call_write_b", name: "write_file", arguments: args },
+      { type: "text", text: "结束" },
+    ];
+    const sessionEvents = [];
+    for await (const event of new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      script: twice,
+      approve: (request) => ({ hash: request.hash, decision: "allow_session" }),
+    }).stream("写两次")) {
+      sessionEvents.push(event);
+    }
+    assert.equal(sessionEvents.filter((event) => event.type === "approval.requested").length, 1);
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, "summary.md"), "utf8"), "同一份");
+
+    fs.rmSync(path.join(fixture.workspace, "summary.md"));
+    let answers = 0;
+    const once = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      script: twice,
+      approve: (request) => {
+        answers += 1;
+        if (answers > 1) {
+          return undefined;
+        }
+        return { hash: request.hash, decision: "allow_once" };
+      },
+    }).run("只放行一次");
+    assert.equal(once.status, "waiting_approval");
+    assert.equal(once.exitCode, 3);
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, "summary.md"), "utf8"), "同一份");
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+function readEvents(home, sessionId) {
+  return fs.readFileSync(path.join(home, "sessions", sessionId, "rollout.jsonl"), "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line));
+}
 
 function stage() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ruhui-sdk-"));

@@ -3,14 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadSchema, validateConfig } from "../../scripts/architecture/validate-config.mjs";
-import { assembleContext, createSession, createTurn, discoverInstructions, openRollout, runLoop } from "../core/dist/index.js";
+import { approvalHash } from "../core/approval-node.mjs";
+import { assembleContext, createSession, createTurn, canonical, discoverInstructions, openRollout, runLoop } from "../core/dist/index.js";
 import { nodeInstructionSource } from "../core/context-node.mjs";
 import { nodeProcessAlive, nodeSessionFiles } from "../core/rollout-node.mjs";
 import { createScriptedProvider } from "../providers/dist/index.js";
 import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
 import { containPath, sandboxBackend } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
-import { createPlanHandlers, executeToolBatch, mergeMode, phase0Tools } from "../tools/dist/index.js";
+import { createPlanHandlers, executeToolBatch, mergeMode, phase0Tools, resolveToolName } from "../tools/dist/index.js";
 import { nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
 import { completedWriteKeys, exitCodeFor, renderDoctor, renderRun, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
@@ -141,6 +142,10 @@ async function resumeTask(command, io) {
   }
   try {
     const events = rollout.handle.read.events;
+    const pending = pendingApproval(events);
+    if (pending) {
+      return output(3, pendingText(pending.payload));
+    }
     const started = [...events].reverse().find((event) => event.type === "turn.started");
     if (!started || events.length === 0) {
       return fail(1, "轨迹无法恢复。");
@@ -207,11 +212,12 @@ async function executeTurn(input) {
     const result = await runLoop({
       turn: turn.value,
       provider: input.provider,
-      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env),
+      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior)),
       rollout: rollout.handle,
       signal: input.io.signal,
       now: timestamp,
       context: { system: assembled.system },
+      approve: input.approve,
     });
     return output(result.exitCode, renderRun({
       sessionId: input.sessionId,
@@ -261,6 +267,9 @@ export class Agent {
   async run(task) {
     let completed = null;
     let requested = null;
+    let approval = null;
+    let approvalOpen = false;
+    let deniedText = "";
     let sessionId = "";
     for await (const event of this.stream(task)) {
       sessionId = event.sessionId;
@@ -270,9 +279,28 @@ export class Agent {
       if (event.type === "user.requested") {
         requested = event;
       }
+      if (event.type === "approval.requested") {
+        approval = event;
+        approvalOpen = true;
+      }
+      if (event.type === "approval.responded" && approval && event.callId === approval.callId) {
+        approvalOpen = false;
+      }
+      if (event.type === "tool.finished" && !approvalOpen && event.result?.status === "denied") {
+        const hint = event.result.correctiveHint;
+        if (typeof hint === "string" && hint !== "") {
+          deniedText = hint;
+        }
+      }
     }
     if (requested && !completed) {
       return { text: requested.question, sessionId, status: "waiting_user", exitCode: 3 };
+    }
+    if (approval && approvalOpen && !completed) {
+      return { text: approval.summary, sessionId, status: "waiting_approval", exitCode: 3 };
+    }
+    if (!approvalOpen && !completed && deniedText !== "") {
+      return { text: deniedText, sessionId, status: "approval_denied", exitCode: 3 };
     }
     if (!completed) {
       return { text: "", sessionId, status: "failed", exitCode: 1 };
@@ -364,6 +392,7 @@ async function runObserved(options, task, onEvent) {
     sessionId,
     mode: mode.mode,
     budget: budgetFor({ maxToolCalls: options.budget?.maxToolCalls }, configs),
+    approve: options.approve,
     task,
     prior: [],
     resumedFrom: undefined,
@@ -375,7 +404,89 @@ async function runObserved(options, task, onEvent) {
   return rendered;
 }
 
-function toolExecutor(mode, workspace, priorKeys, env) {
+function grantsFrom(events) {
+  const grants = [];
+  for (const event of events ?? []) {
+    if (event.type !== "approval.responded" || event.payload?.decision !== "allow_session") {
+      continue;
+    }
+    if (typeof event.payload.name === "string" && typeof event.payload.hash === "string") {
+      grants.push({ tool: event.payload.name, hash: event.payload.hash, decision: "allow_session" });
+    }
+  }
+  return grants;
+}
+
+function rememberGrant(grants, grant) {
+  if (!grant || grant.decision !== "allow_session") {
+    return;
+  }
+  if (grants.some((item) => item.tool === grant.tool && item.hash === grant.hash)) {
+    return;
+  }
+  grants.push({ tool: grant.tool, hash: grant.hash, decision: "allow_session" });
+}
+
+function grantsFor(grants, call, grant) {
+  const list = grants.map((item) => ({ ...item }));
+  if (grant && grant.tool === call.name) {
+    list.push({ tool: grant.tool, hash: grant.hash, decision: grant.decision });
+  }
+  return list;
+}
+
+function pendingApproval(events) {
+  const answered = new Set();
+  for (const event of events) {
+    if (event.type === "approval.responded" && typeof event.payload?.callId === "string") {
+      answered.add(event.payload.callId);
+    }
+  }
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.type === "approval.requested" && !answered.has(event.payload.callId)) {
+      return event;
+    }
+  }
+  return null;
+}
+
+function pendingText(payload) {
+  const args = payload.arguments ?? {};
+  const head = Array.isArray(args.args)
+    ? `${payload.name} args=${JSON.stringify(args.args)}`
+    : typeof args.path === "string" && args.path !== ""
+      ? `${payload.name} path=${args.path}`
+      : payload.name;
+  return [`需要审批 ${head}`, `  权限 ${payload.permission}`, `  哈希 ${payload.hash}`, `  摘要 ${payload.summary}`, "审批仍挂起。"].join("\n");
+}
+
+function approvalRequest(call, hash) {
+  const tool = resolveToolName(call.name);
+  const permissions = tool?.permissions ?? [];
+  const permission = permissions.includes("write")
+    ? "write"
+    : permissions.includes("execute")
+      ? "execute"
+      : permissions.includes("network")
+        ? "network"
+        : "read";
+  const path = typeof call.arguments.path === "string" && call.arguments.path !== "" ? call.arguments.path : ".";
+  const args = Array.isArray(call.arguments.args) ? call.arguments.args.join(" ") : call.name;
+  const summary = permission === "write" ? `写入 ${path}` : permission === "execute" ? `执行 ${args}` : permission === "network" ? "使用网络" : call.name;
+  return {
+    callId: call.callId,
+    name: call.name,
+    arguments: call.arguments,
+    canonical: canonical(call.arguments),
+    path,
+    permission,
+    hash,
+    summary,
+  };
+}
+
+function toolExecutor(mode, workspace, priorKeys, env, sessionGrants) {
   const plan = { steps: [] };
   const files = nodeFileTools(workspace);
   const commands = nodeCommandTools(workspace);
@@ -383,14 +494,44 @@ function toolExecutor(mode, workspace, priorKeys, env) {
   const look = nodePathLook();
   const resolve = (requested) => containPath(workspace, requested, look);
   const keys = new Set(priorKeys);
+  const grants = sessionGrants.map((grant) => ({ ...grant }));
   const abortAfter = typeof env.RUHUI_ABORT_AFTER === "string" ? env.RUHUI_ABORT_AFTER : "";
+  const hashOf = (call) => approvalHash(call.name, call.arguments);
   return {
-    async execute(call, signal) {
+    classify(call) {
+      const hash = hashOf(call);
+      return executeToolBatch({
+        calls: [call],
+        mode,
+        handlers,
+        resolve,
+        hash,
+        grants,
+        stopBeforeHandler: true,
+      }).then(([outcome]) => {
+        if (outcome.policy.decision === "ask") {
+          return { kind: "ask", approval: approvalRequest(call, hash) };
+        }
+        if (outcome.policy.decision === "deny") {
+          return { kind: "deny", result: outcome.result };
+        }
+        return { kind: "allow" };
+      });
+    },
+    async execute(call, signal, grant) {
       const target = writeTarget(call.arguments);
       if (target !== "" && keys.has(`${call.name}\n${target}`)) {
         return skippedWriteResult(call.name, target);
       }
-      const [outcome] = await executeToolBatch({ calls: [call], mode, handlers, resolve });
+      rememberGrant(grants, grant);
+      const [outcome] = await executeToolBatch({
+        calls: [call],
+        mode,
+        handlers,
+        resolve,
+        hash: hashOf(call),
+        grants: grantsFor(grants, call, grant),
+      });
       if (abortAfter !== "" && call.name === abortAfter && outcome.result.status === "ok") {
         signal.aborted = true;
       }
@@ -426,6 +567,9 @@ function shownTools(events, turnId) {
   const tools = [];
   for (const event of events) {
     if (event.turnId !== turnId || event.type !== "tool.finished") {
+      continue;
+    }
+    if (!args.has(event.payload.callId) && event.payload.result.status === "denied") {
       continue;
     }
     tools.push({

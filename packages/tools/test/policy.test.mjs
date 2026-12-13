@@ -139,7 +139,7 @@ test("default 询问写入和命令，full 放行工作区内的写入但不放�
   assert.equal(called, 0);
   assert.equal(asked.executed, false);
   assert.equal(asked.policy.decision, "ask");
-  assert.equal(asked.result.status, "denied");
+  assert.equal(asked.result.status, "needs_approval");
   assert.equal(asked.result.correctiveHint, writeAsk);
 
   const [wrote] = await executeToolBatch({
@@ -160,4 +160,25 @@ test("default 询问写入和命令，full 放行工作区内的写入但不放�
   assert.equal(danger.decision, "deny");
   assert.equal(danger.step, 2);
   assert.equal(danger.hint, formatHint);
+
+  const granted = decideToolPolicy("default", tool("write_file"), {
+    arguments: { path: "summary.md", content: "a" },
+    hash: "abc",
+    grants: [{ tool: "write_file", hash: "abc", decision: "allow_session" }],
+  });
+  assert.equal(granted.decision, "allow");
+  assert.equal(granted.step, 3);
+  const mismatched = decideToolPolicy("default", tool("write_file"), {
+    arguments: { path: "summary.md", content: "a" },
+    hash: "abc",
+    grants: [{ tool: "write_file", hash: "def", decision: "allow_session" }],
+  });
+  assert.equal(mismatched.decision, "ask");
+  const stillDanger = decideToolPolicy("full", tool("execute_command"), {
+    arguments: { args: ["format.com", "E:"] },
+    hash: "abc",
+    grants: [{ tool: "execute_command", hash: "abc", decision: "allow_session" }],
+  });
+  assert.equal(stillDanger.decision, "deny");
+  assert.equal(stillDanger.step, 2);
 });

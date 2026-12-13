@@ -5,6 +5,8 @@ import { fail, type Result } from "./result.js";
 import type { RolloutHandle } from "./rollout.js";
 import { callIdPattern, maxInlineToolTextBytes, toolNamePattern } from "./schema-version.js";
 import { parseToolResult, utf8ByteLength, type ToolResult } from "./tool-result.js";
+import { isApprovalDecision, type ApprovalAnswer, type ApprovalGrant, type ApprovalRequest } from "./approval.js";
+import { canonical } from "./canonical.js";
 import type { Turn, TurnStatus } from "./turn.js";
 
 const defaultInstructions = "使用工具完成任务。不要伪造工具结果。";
@@ -18,7 +20,9 @@ export type LoopStop =
   | "tools_required"
   | "request_failed"
   | "rollout_unwritable"
-  | "waiting_user";
+  | "waiting_user"
+  | "waiting_approval"
+  | "approval_denied";
 
 export type ToolCallRequest = {
   callId: string;
@@ -26,8 +30,14 @@ export type ToolCallRequest = {
   arguments: Record<string, unknown>;
 };
 
+export type ToolClassification =
+  | { kind: "allow" }
+  | { kind: "deny"; result: ToolResult }
+  | { kind: "ask"; approval: ApprovalRequest };
+
 export type ToolExecutor = {
-  execute(call: ToolCallRequest, signal: ModelSignal): Promise<ToolResult> | ToolResult;
+  execute(call: ToolCallRequest, signal: ModelSignal, grant?: ApprovalGrant): Promise<ToolResult> | ToolResult;
+  classify?(call: ToolCallRequest): Promise<ToolClassification> | ToolClassification;
 };
 
 export type LoopResult = {
@@ -72,6 +82,7 @@ export async function runLoop(input: {
   clock?: () => number;
   instructions?: string;
   context?: { system: string };
+  approve?: (request: ApprovalRequest) => Promise<ApprovalAnswer | undefined> | ApprovalAnswer | undefined;
 }): Promise<LoopResult> {
   const turn = input.turn;
   const signal = input.signal ?? { aborted: false };
@@ -272,6 +283,44 @@ export async function runLoop(input: {
       if (toolHit) {
         return budgetFinish(toolHit, describeCall(call));
       }
+      const classified = input.tools.classify ? await input.tools.classify(call) : { kind: "allow" as const };
+      let grant: ApprovalGrant | undefined;
+      let prepared: ToolResult | undefined;
+      if (classified.kind === "ask") {
+        const requested = append("approval.requested", classified.approval);
+        if (!requested.ok) {
+          return unwritable();
+        }
+        const answer = input.approve ? await input.approve(classified.approval) : undefined;
+        if (!answer || answer.hash !== classified.approval.hash || !isApprovalDecision(answer.decision)) {
+          return finish("waiting_approval", 3, approvalText(classified.approval), "waiting_approval", false);
+        }
+        const responded = append("approval.responded", {
+          callId: classified.approval.callId,
+          name: classified.approval.name,
+          hash: classified.approval.hash,
+          decision: answer.decision,
+        });
+        if (!responded.ok) {
+          return unwritable();
+        }
+        if (answer.decision === "deny") {
+          const hint = approvalDeniedHint(classified.approval.permission);
+          const denied = append("tool.finished", {
+            callId: call.callId,
+            name: call.name,
+            policy: { decision: "deny" },
+            result: deniedResult(hint),
+          });
+          if (!denied.ok) {
+            return unwritable();
+          }
+          return finish("approval_denied", 3, hint, "approval_denied", false);
+        }
+        grant = { tool: call.name, hash: classified.approval.hash, decision: answer.decision };
+      } else if (classified.kind === "deny") {
+        prepared = classified.result;
+      }
       const startedCall = append("tool.started", {
         callId: call.callId,
         name: call.name,
@@ -280,10 +329,11 @@ export async function runLoop(input: {
       if (!startedCall.ok) {
         return unwritable();
       }
-      const result = await executeCall(
+      const result = prepared ?? await executeCall(
         input.tools,
         { callId: call.callId, name: call.name, arguments: structuredClone(call.arguments) },
         signal,
+        grant,
       );
       consumed.toolCalls = (consumed.toolCalls ?? 0) + 1;
       const finished = append("tool.finished", {
@@ -321,9 +371,14 @@ export async function runLoop(input: {
   }
 }
 
-async function executeCall(tools: ToolExecutor, call: ToolCallRequest, signal: ModelSignal): Promise<ToolResult> {
+async function executeCall(
+  tools: ToolExecutor,
+  call: ToolCallRequest,
+  signal: ModelSignal,
+  grant?: ApprovalGrant,
+): Promise<ToolResult> {
   try {
-    const raw = await tools.execute(call, signal);
+    const raw = await tools.execute(call, signal, grant);
     const parsed = parseToolResult(raw, { allowLarge: true });
     return parsed.ok ? parsed.value : errorResult("工具结果无法归一化。");
   } catch {
@@ -339,6 +394,32 @@ function errorResult(hint: string): ToolResult {
     sideEffects: [],
     correctiveHint: hint,
   };
+}
+
+function approvalText(request: ApprovalRequest): string {
+  return [`需要审批 ${approvalHeadline(request)}`, `  权限 ${request.permission}`, `  哈希 ${request.hash}`, `  摘要 ${request.summary}`].join("\n");
+}
+
+function approvalHeadline(request: ApprovalRequest): string {
+  const args = request.arguments;
+  if (Array.isArray(args.args)) {
+    return `${request.name} args=${JSON.stringify(args.args)}`;
+  }
+  if (typeof args.path === "string" && args.path !== "") {
+    return `${request.name} path=${args.path}`;
+  }
+  return request.name;
+}
+
+function approvalDeniedHint(permission: string): string {
+  if (permission === "write") {
+    return "审批已拒绝。文件未被写入。";
+  }
+  return "审批已拒绝。命令未执行。";
+}
+
+function deniedResult(hint: string): ToolResult {
+  return { status: "denied", content: [{ type: "text", text: "" }], artifacts: [], sideEffects: [], correctiveHint: hint };
 }
 
 function questionFor(call: ToolCallRequest, result: ToolResult): string {
@@ -382,20 +463,6 @@ function describeCall(call: ToolCallRequest): string {
   }
   const args = keys.map((key) => `${key}=${JSON.stringify(call.arguments[key])}`).join(" ");
   return `${call.name} ${args}`;
-}
-
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value) ?? "null";
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonical(item)).join(",")}]`;
-  }
-  const source = value as Record<string, unknown>;
-  return `{${Object.keys(source)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonical(source[key])}`)
-    .join(",")}}`;
 }
 
 function classify(events: readonly ModelEvent[]): Inference {

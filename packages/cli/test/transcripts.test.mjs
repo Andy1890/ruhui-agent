@@ -272,6 +272,41 @@ test("ask_user 让进程以 3 退出，项目配置不能把 plan 放宽", async
   }
 });
 
+test("没有回答时停在 waiting_approval，恢复后审批仍挂起", async () => {
+  const fixture = await stage();
+  try {
+    const script = writeScript(fixture.home, "approval.json", [
+      { type: "tool", callId: "call_list", name: "list_dir", arguments: { path: "." } },
+      { type: "tool", callId: "call_write", name: "write_file", arguments: { path: "summary.md", content: "笔记" } },
+      { type: "text", text: "不应到达" },
+    ]);
+    const env = scripted(fixture.home, script);
+    const result = await runCli(["run", "--mode", "default", "--session", "ses_note_approval", "阅读本目录的笔记，生成 summary.md"], {
+      cwd: fixture.workspace,
+      env,
+    });
+    assert.equal(result.code, 3, result.output);
+    assert.equal(result.stdout.includes("需要审批 write_file path=summary.md"), true, result.stdout);
+    assert.equal(result.stdout.includes("权限 write"), true, result.stdout);
+    assert.equal(result.stdout.includes("不应到达"), false);
+    assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
+    const events = readEvents(fixture.home, "ses_note_approval");
+    assert.equal(events.some((event) => event.type === "approval.requested"), true);
+    assert.equal(events.some((event) => event.type === "turn.completed"), false);
+    assert.equal(events.some((event) => event.type === "tool.started" && event.payload.name === "write_file"), false);
+    assert.equal(events.some((event) => event.type === "tool.finished" && event.payload.name === "list_dir" && event.payload.result.status === "ok"), true);
+    const resumed = await runCli(["resume", "ses_note_approval"], { cwd: fixture.workspace, env });
+    assert.equal(resumed.code, 3, resumed.output);
+    assert.equal(resumed.stdout.includes("审批仍挂起。"), true, resumed.stdout);
+    const after = readEvents(fixture.home, "ses_note_approval");
+    assert.equal(after.length, events.length);
+    assert.equal(after[after.length - 1].seq, events[events.length - 1].seq);
+    assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 function notesScript(content, text) {
   return [
     { type: "tool", callId: "call_list", name: "list_dir", arguments: { path: "." } },

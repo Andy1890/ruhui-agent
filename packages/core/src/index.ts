@@ -10,5 +10,7 @@ export { fail, ok, type Result } from "./result.js";
 export { schemaVersion } from "./schema-version.js";
 export { createSession, type Session } from "./session.js";
 export { hasWriteEffect, parseToolResult, utf8ByteLength, type ToolResult } from "./tool-result.js";
+export { canonical } from "./canonical.js";
+export { isApprovalDecision, type ApprovalAnswer, type ApprovalGrant, type ApprovalRequest } from "./approval.js";
 export { createTurn, parseMode, type Turn } from "./turn.js";
 export { maxInlineToolTextBytes } from "./schema-version.js";

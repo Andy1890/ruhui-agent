@@ -10,7 +10,7 @@ export const usageText = [
   "",
   "省略 --mode 时使用 plan。标准输出不是终端时也不会改成 full。",
   fullModeNote,
-  "default 的写入和命令需要审批。审批尚未接入，这些调用不会执行。",
+  "default 的写入和命令需要审批。没有回答时停在 waiting_approval，退出码 3，不执行。",
 ].join("\n");
 
 const sessionIdPattern = /^ses_[A-Za-z0-9_]+$/;
