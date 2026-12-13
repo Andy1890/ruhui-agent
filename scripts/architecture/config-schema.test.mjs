@@ -43,6 +43,31 @@ test("未知字段被拒绝", () => {
   assert.match(errors[0], /allowOutsideWorkspace/);
 });
 
+test("MCP 服务器可以写 stdio 或 http，权限不能写成 write", () => {
+  assert.deepEqual(validateConfig(schema, {
+    ...valid,
+    mcpServers: {
+      docs: { transport: "stdio", command: "node", args: ["fixture.mjs"], required: false, permissions: ["read"] },
+    },
+  }), []);
+  assert.deepEqual(validateConfig(schema, {
+    ...valid,
+    mcpServers: { docs: { transport: "http", url: "http://127.0.0.1:9/mcp", required: true } },
+  }), []);
+  const widened = validateConfig(schema, {
+    ...valid,
+    mcpServers: { docs: { transport: "stdio", command: "node", permissions: ["write"] } },
+  });
+  assert.equal(widened.length, 1);
+  assert.match(widened[0], /permissions/);
+  const sse = validateConfig(schema, {
+    ...valid,
+    mcpServers: { docs: { transport: "sse", command: "node" } },
+  });
+  assert.equal(sse.length, 1);
+  assert.match(sse[0], /transport/);
+});
+
 test("apiKeyEnv 不能写成路径", () => {
   const errors = validateConfig(schema, {
     ...valid,

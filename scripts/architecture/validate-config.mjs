@@ -14,6 +14,7 @@ const schemaKeywords = new Set([
   "minimum",
   "minLength",
   "pattern",
+  "items",
 ]);
 
 export function loadSchema(schemaPath) {
@@ -33,6 +34,12 @@ function assertSupportedSchema(schema) {
   }
   for (const property of Object.values(schema.properties ?? {})) {
     assertSupportedSchema(property);
+  }
+  if (schema.items) {
+    assertSupportedSchema(schema.items);
+  }
+  if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
+    assertSupportedSchema(schema.additionalProperties);
   }
 }
 
@@ -55,15 +62,38 @@ function validateNode(schema, value, pointer) {
         errors.push(`${pointer}.${key} 缺少`);
       }
     }
-    if (schema.additionalProperties !== false) {
+    const open = schema.additionalProperties && typeof schema.additionalProperties === "object" ? schema.additionalProperties : null;
+    if (schema.additionalProperties !== false && !open) {
       throw new Error(`${pointer} 的对象必须关闭额外字段`);
     }
     for (const key of Object.keys(value)) {
-      if (!Object.hasOwn(properties, key)) {
+      if (Object.hasOwn(properties, key)) {
+        errors.push(...validateNode(properties[key], value[key], `${pointer}.${key}`));
+        continue;
+      }
+      if (!open) {
         errors.push(`${pointer}.${key} 是未允许的字段`);
         continue;
       }
-      errors.push(...validateNode(properties[key], value[key], `${pointer}.${key}`));
+      errors.push(...validateNode(open, value[key], `${pointer}.${key}`));
+    }
+    return errors;
+  }
+  if (schema.type === "array") {
+    if (!Array.isArray(value)) {
+      errors.push(`${pointer} 必须是数组`);
+      return errors;
+    }
+    if (schema.items) {
+      for (let index = 0; index < value.length; index += 1) {
+        errors.push(...validateNode(schema.items, value[index], `${pointer}[${index}]`));
+      }
+    }
+    return errors;
+  }
+  if (schema.type === "boolean") {
+    if (typeof value !== "boolean") {
+      errors.push(`${pointer} 必须是布尔值`);
     }
     return errors;
   }

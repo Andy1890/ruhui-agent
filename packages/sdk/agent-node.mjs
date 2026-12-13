@@ -11,7 +11,8 @@ import { createScriptedProvider } from "../providers/dist/index.js";
 import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
 import { containPath, sandboxBackend } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
-import { createPlanHandlers, executeToolBatch, mergeMode, phase0Tools, resolveToolName } from "../tools/dist/index.js";
+import { connectHub } from "../mcp/hub-node.mjs";
+import { createPlanHandlers, executeToolBatch, findRegisteredTool, mergeMode, phase0Tools } from "../tools/dist/index.js";
 import { nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
 import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
@@ -79,11 +80,16 @@ async function runTask(command, io) {
   if (!mode.ok) {
     return fail(2, mode.text);
   }
-  const provider = createProvider(io.env, configs);
-  if (!provider.ok) {
-    return fail(provider.exitCode, provider.text);
+  const hub = await connectHub(configs);
+  if (!hub.ok) {
+    return fail(1, hub.text);
   }
-  const sessionId = command.sessionId ?? newId("ses_");
+  try {
+    const provider = createProvider(io.env, configs);
+    if (!provider.ok) {
+      return fail(provider.exitCode, provider.text);
+    }
+    const sessionId = command.sessionId ?? newId("ses_");
   const created = createSession({
     id: sessionId,
     workspaceRoot: workspace,
@@ -96,20 +102,26 @@ async function runTask(command, io) {
   const files = nodeSessionFiles(path.join(io.home, "sessions", sessionId));
   files.write("meta.json", `${JSON.stringify(created.value)}\n`);
   const budget = budgetFor(command, configs);
-  return executeTurn({
-    io,
-    files,
-    provider: provider.provider,
-    workspace,
-    sessionId,
-    mode: mode.mode,
-    budget,
-    task: command.task,
-    prior: [],
-    resumedFrom: undefined,
-    approve: io.approve,
-    stdout: io.stdout,
-  });
+    const rendered = await executeTurn({
+      io,
+      files,
+      provider: provider.provider,
+      workspace,
+      sessionId,
+      mode: mode.mode,
+      budget,
+      task: command.task,
+      prior: [],
+      resumedFrom: undefined,
+      approve: io.approve,
+      stdout: io.stdout,
+      catalog: hub.tools,
+      callMcp: hub.call.bind(hub),
+    });
+    return withWarnings(rendered, hub.warnings);
+  } finally {
+    await hub.close();
+  }
 }
 
 async function resumeTask(command, io) {
@@ -155,21 +167,32 @@ async function resumeTask(command, io) {
       return fail(1, "轨迹无法恢复。");
     }
     const payload = started.payload;
-    return await executeTurn({
-      io,
-      files,
-      rollout: rollout.handle,
-      provider: provider.provider,
-      workspace,
-      sessionId: command.sessionId,
-      mode: payload.mode,
-      budget: payload.budget,
-      task: payload.input.text,
-      prior: events,
-      resumedFrom: events[events.length - 1].seq,
-      approve: io.approve,
-      stdout: io.stdout,
-    });
+    const hub = await connectHub(configs);
+    if (!hub.ok) {
+      return fail(1, hub.text);
+    }
+    try {
+      const rendered = await executeTurn({
+        io,
+        files,
+        rollout: rollout.handle,
+        provider: provider.provider,
+        workspace,
+        sessionId: command.sessionId,
+        mode: payload.mode,
+        budget: payload.budget,
+        task: payload.input.text,
+        prior: events,
+        resumedFrom: events[events.length - 1].seq,
+        approve: io.approve,
+        stdout: io.stdout,
+        catalog: hub.tools,
+        callMcp: hub.call.bind(hub),
+      });
+      return withWarnings(rendered, hub.warnings);
+    } finally {
+      await hub.close();
+    }
   } finally {
     if (rollout.handle) {
       rollout.handle.release();
@@ -217,7 +240,7 @@ async function executeTurn(input) {
         cwd: input.workspace,
         source: input.io.source,
       }).files,
-      tools: phase0Tools.map((tool) => ({
+      tools: [...phase0Tools, ...(input.catalog ?? [])].map((tool) => ({
         name: tool.name,
         description: tool.description,
         schema: JSON.stringify(tool.inputSchema),
@@ -228,7 +251,7 @@ async function executeTurn(input) {
     const result = await runLoop({
       turn: turn.value,
       provider: input.provider,
-      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior)),
+      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp),
       rollout: rollout.handle,
       signal: input.io.signal,
       now: timestamp,
@@ -476,6 +499,11 @@ async function runObserved(options, task, onEvent) {
   if (!mode.ok) {
     throw new Error(mode.text);
   }
+  const hub = await connectHub(configs);
+  if (!hub.ok) {
+    throw new Error(hub.text);
+  }
+  try {
   const provider = Array.isArray(options.script)
     ? { ok: true, provider: createScriptedProvider(options.script) }
     : createProvider(env, configs);
@@ -507,11 +535,16 @@ async function runObserved(options, task, onEvent) {
     prior: [],
     resumedFrom: undefined,
     onEvent,
+    catalog: hub.tools,
+    callMcp: hub.call.bind(hub),
   });
   if (rendered.stderr) {
     throw new Error(rendered.stderr.trim());
   }
   return rendered;
+  } finally {
+    await hub.close();
+  }
 }
 
 function grantsFrom(events) {
@@ -571,8 +604,8 @@ function pendingText(payload) {
   return [`需要审批 ${head}`, `  权限 ${payload.permission}`, `  哈希 ${payload.hash}`, `  摘要 ${payload.summary}`, "审批仍挂起。"].join("\n");
 }
 
-function approvalRequest(call, hash) {
-  const tool = resolveToolName(call.name);
+function approvalRequest(call, hash, catalog) {
+  const tool = findRegisteredTool(call.name, catalog);
   const permissions = tool?.permissions ?? [];
   const permission = permissions.includes("write")
     ? "write"
@@ -596,11 +629,11 @@ function approvalRequest(call, hash) {
   };
 }
 
-function toolExecutor(mode, workspace, priorKeys, env, sessionGrants) {
+function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, callMcp) {
   const plan = { steps: [] };
   const files = nodeFileTools(workspace);
   const commands = nodeCommandTools(workspace);
-  const handlers = { ...files.handlers, ...commands.handlers, ...createPlanHandlers({ plan }) };
+  const handlers = { ...files.handlers, ...commands.handlers, ...createPlanHandlers({ plan }), ...mcpHandlers(catalog, callMcp) };
   const look = nodePathLook();
   const resolve = (requested) => containPath(workspace, requested, look);
   const keys = new Set(priorKeys);
@@ -617,10 +650,11 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants) {
         resolve,
         hash,
         grants,
+        catalog,
         stopBeforeHandler: true,
       }).then(([outcome]) => {
         if (outcome.policy.decision === "ask") {
-          return { kind: "ask", approval: approvalRequest(call, hash) };
+          return { kind: "ask", approval: approvalRequest(call, hash, catalog) };
         }
         if (outcome.policy.decision === "deny") {
           return { kind: "deny", result: outcome.result };
@@ -641,6 +675,7 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants) {
         resolve,
         hash: hashOf(call),
         grants: grantsFor(grants, call, grant),
+        catalog,
       });
       if (abortAfter !== "" && call.name === abortAfter && outcome.result.status === "ok") {
         signal.aborted = true;
@@ -648,6 +683,27 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants) {
       return outcome.result;
     },
   };
+}
+
+function mcpHandlers(catalog, callMcp) {
+  const handlers = {};
+  if (!callMcp) {
+    return handlers;
+  }
+  for (const tool of catalog ?? []) {
+    if (tool.origin?.kind === "mcp") {
+      handlers[tool.name] = (call) => callMcp(tool, call.arguments);
+    }
+  }
+  return handlers;
+}
+
+function withWarnings(result, warnings) {
+  if (!warnings || warnings.length === 0) {
+    return result;
+  }
+  const extra = `${warnings.join("\n")}\n`;
+  return { ...result, stderr: `${result.stderr ?? ""}${extra}` };
 }
 
 function openSession(files, sessionId, io) {

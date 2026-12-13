@@ -71,6 +71,46 @@
           "const": false
         }
       }
+    },
+    "mcpServers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["transport"],
+        "properties": {
+          "transport": {
+            "description": "stdio 或 Streamable HTTP。旧式 SSE 只是 HTTP 连不上时的降级，不是单独的传输名。",
+            "enum": ["stdio", "http"]
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "description": "true 时连不上就在推理前失败。省略或 false 时只警告，任务仍开始。",
+            "type": "boolean"
+          },
+          "permissions": {
+            "description": "只有用户级配置里的这份列表能把默认的 network 与 approval 降权。服务器清单和项目配置不能这样做。",
+            "type": "array",
+            "items": {
+              "enum": ["read", "network", "approval"]
+            }
+          }
+        }
+      },
+      "properties": {}
     }
   }
 }

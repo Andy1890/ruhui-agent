@@ -1,6 +1,6 @@
 import type { ToolResult } from "pub.rh.agent.core";
 import { decideToolPolicy, type PolicyGrant, type PolicyRule } from "./policy.js";
-import { closestToolName, resolveToolName, type RegisteredTool } from "./registry.js";
+import { closestToolName, findRegisteredTool, type RegisteredTool } from "./registry.js";
 import { schemaProblems } from "./schema.js";
 
 export type ToolHandler = (call: {
@@ -34,15 +34,17 @@ export async function executeToolBatch(input: {
   hash?: string;
   grants?: readonly PolicyGrant[];
   stopBeforeHandler?: boolean;
+  catalog?: readonly RegisteredTool[];
 }): Promise<ToolCallOutcome[]> {
-  const planned = input.calls.map((call) => ({ call, tool: resolveToolName(call.name) }));
+  const catalog = input.catalog ?? [];
+  const planned = input.calls.map((call) => ({ call, tool: findRegisteredTool(call.name, catalog) }));
   const serial = planned.some((item) => item.tool?.concurrency === "serial");
   if (!serial) {
-    return Promise.all(planned.map((item) => runCall(item.call, item.tool, input)));
+    return Promise.all(planned.map((item) => runCall(item.call, item.tool, { ...input, catalog })));
   }
   const outcomes: ToolCallOutcome[] = [];
   for (const item of planned) {
-    outcomes.push(await runCall(item.call, item.tool, input));
+    outcomes.push(await runCall(item.call, item.tool, { ...input, catalog }));
   }
   return outcomes;
 }
@@ -58,10 +60,11 @@ async function runCall(
     hash?: string;
     grants?: readonly PolicyGrant[];
     stopBeforeHandler?: boolean;
+    catalog?: readonly RegisteredTool[];
   },
 ): Promise<ToolCallOutcome> {
   if (!tool) {
-    const hint = `未知工具 ${call.name}。最接近的已注册名称是 ${closestToolName(call.name)}。调用未执行。`;
+    const hint = `未知工具 ${call.name}。最接近的已注册名称是 ${closestToolName(call.name, input.catalog ?? [])}。调用未执行。`;
     return outcome(call.callId, call.name, allow, errorResult(hint), false);
   }
   const problems = schemaProblems(tool.inputSchema, call.arguments);

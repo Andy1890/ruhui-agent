@@ -14,7 +14,7 @@ test("Phase 0 的合法组合可以通过", () => {
     providers: ["core"],
     sandbox: ["core"],
     tools: ["core", "sandbox"],
-    sdk: ["core", "providers", "sandbox", "tools"],
+    sdk: ["core", "providers", "sandbox", "tools", "mcp"],
     cli: ["sdk"],
   }, "phase0");
   assert.deepEqual(violations, []);

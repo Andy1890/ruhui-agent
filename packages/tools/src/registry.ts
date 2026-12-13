@@ -11,6 +11,11 @@ export type RegisteredTool = {
   permissions: readonly ToolPermission[];
   concurrency: ToolConcurrency;
   aliases: readonly string[];
+  origin?: {
+    kind: "mcp";
+    source: string;
+    name: string;
+  };
 };
 
 const objectSchema = (
@@ -114,15 +119,25 @@ const byName = new Map(phase0Tools.map((tool) => [tool.name, tool]));
 const byAlias = new Map(phase0Tools.flatMap((tool) => tool.aliases.map((alias) => [alias, tool] as const)));
 
 export function resolveToolName(name: string): RegisteredTool | null {
+  return findRegisteredTool(name);
+}
+
+export function findRegisteredTool(name: string, catalog: readonly RegisteredTool[] = []): RegisteredTool | null {
   const normalized = normalizeName(name);
+  for (const tool of catalog) {
+    if (tool.name === normalized || tool.aliases.includes(normalized)) {
+      return tool;
+    }
+  }
   return byName.get(normalized) ?? byAlias.get(normalized) ?? null;
 }
 
-export function closestToolName(name: string): string {
+export function closestToolName(name: string, catalog: readonly RegisteredTool[] = []): string {
   const target = normalizeName(name);
-  let best = phase0Tools[0].name;
+  const pool = [...phase0Tools, ...catalog];
+  let best = pool[0].name;
   let bestDistance = Number.POSITIVE_INFINITY;
-  for (const tool of phase0Tools) {
+  for (const tool of pool) {
     const distance = editDistance(target, tool.name);
     if (distance < bestDistance || (distance === bestDistance && tool.name < best)) {
       best = tool.name;

@@ -1,0 +1,13 @@
+{
+  "name": "pub.rh.agent.mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP Hub。stdio 与 Streamable HTTP，工具进入同一个注册表。",
+  "dependencies": {
+    "pub.rh.agent.tools": "0.0.0"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

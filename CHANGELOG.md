@@ -22,3 +22,4 @@
 - P1-2：配置和命令行接受 `plan`、`default`、`workspace-write`、`full`。省略模式仍是 `plan`，项目配置不能放宽，标准输出不是终端时也不会变成 `full`。`full` 不关闭路径监禁，也不关闭危险命令拒绝。
 - P1-3：写入和命令的审批绑定参数哈希。`allow_once` 只放行一次，`allow_session` 在本会话覆盖同一哈希，`deny` 不执行。没有回答时停在 `waiting_approval`，退出码 3。
 - P1-4：交互终端用 `y`、`n` 或 `session` 回答审批。其他输入不放行。没有回答时仍停在 `waiting_approval`，退出码 3。
+- P1-5：MCP 用 stdio 或 Streamable HTTP 接入，工具名是 `mcp_<来源>__<工具名>`。`required: false` 连不上只警告；`required: true` 在推理前失败。服务器不能把自己声明成免审批。
