@@ -13,6 +13,8 @@
     "index.mjs",
     "agent-node.mjs",
     "serve-adapter.mjs",
+    "subprocess-node.mjs",
+    "rpc-client.mjs",
     "config-validate.mjs",
     "schema"
   ],

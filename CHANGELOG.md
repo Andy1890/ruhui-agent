@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- P2-2：SDK `Agent` 可选 `transport: "subprocess"`，经 `ruhui serve` 走 JSON-RPC；`run`/`stream` 事件语义与同进程一致，审批仍通过 `approve` 回调。
 - P2-1：`pub.rh.agent.server` 提供 stdio JSON-RPC App Server，方法与通知对齐 Phase 0/1 样例；`turn.start` 立即 `accepted`；断线后 `session.resume` 可接上挂起审批；`ruhui serve` 启动该协议。
 - 建立仓库工程基线：MIT 许可、架构测试、数据夹具和跨平台 CI。
 - P0-1：核心类型覆盖 Session、Turn、Budget、ToolResult 和轨迹事件信封，`schemaVersion` 固定为 1。

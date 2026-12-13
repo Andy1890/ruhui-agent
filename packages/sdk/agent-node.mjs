@@ -17,6 +17,7 @@ import { bridgeTools, createBridgeHandlers, createMemoryHandlers, createPlanHand
 import { nodeCommandRunner, nodeCommandTools } from "pub.rh.agent.tools/command-node";
 import { nodeFileTools } from "pub.rh.agent.tools/files-node";
 import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
+import { streamSubprocess } from "./subprocess-node.mjs";
 
 const schema = loadSchema(fileURLToPath(new URL("./schema/config.schema.json", import.meta.url)));
 const budgetKeys = ["maxModelCalls", "maxToolCalls", "maxInputTokens", "maxOutputTokens", "wallClockMs"];
@@ -484,6 +485,10 @@ export class Agent {
   }
 
   async *stream(task) {
+    if (this.options.transport === "subprocess") {
+      yield* streamSubprocess(this.options, task);
+      return;
+    }
     const queue = [];
     let notify = () => {};
     let finished = false;

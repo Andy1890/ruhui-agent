@@ -603,6 +603,67 @@ test("项目记忆注入上下文，用户记忆不进项目目录，超限不�
   }
 });
 
+test("子进程传输与同进程事件语义一致", async () => {
+  const fixture = stage();
+  try {
+    const script = [
+      { type: "tool", callId: "call_list", name: "list_dir", arguments: { path: "." } },
+      { type: "tool", callId: "call_read", name: "read_file", arguments: { path: "2026-11-01.md" } },
+      { type: "text", text: finalText },
+    ];
+    const local = [];
+    for await (const event of new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "plan",
+      script,
+    }).stream("阅读本目录的笔记")) {
+      local.push(event.type);
+    }
+    const remote = [];
+    for await (const event of new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "plan",
+      script,
+      transport: "subprocess",
+    }).stream("阅读本目录的笔记")) {
+      remote.push(event.type);
+    }
+    assert.deepEqual(remote, local);
+    assert.equal(remote[0], "turn.started");
+    assert.equal(remote.includes("tool.started"), true);
+    assert.equal(remote.includes("message.delta"), true);
+    assert.equal(remote.at(-1), "turn.completed");
+
+    const content = "笔记";
+    const args = { path: "summary.md", content };
+    const writeScript = [
+      { type: "tool", callId: "call_write", name: "write_file", arguments: args },
+      { type: "text", text: "结束" },
+    ];
+    const allowed = [];
+    for await (const event of new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      script: writeScript,
+      transport: "subprocess",
+      approve: (request) => ({ hash: request.hash, decision: "allow_once" }),
+    }).stream("写摘要")) {
+      allowed.push(event);
+    }
+    const requestedAt = allowed.findIndex((event) => event.type === "approval.requested");
+    const respondedAt = allowed.findIndex((event) => event.type === "approval.responded");
+    const startedAt = allowed.findIndex((event) => event.type === "tool.started" && event.name === "write_file");
+    assert.equal(requestedAt >= 0 && respondedAt > requestedAt && startedAt > respondedAt, true);
+    assert.equal(fs.readFileSync(path.join(fixture.workspace, "summary.md"), "utf8"), content);
+    assert.equal(allowed.some((event) => event.type === "turn.completed"), true);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 function writeProjectHooks(workspace, mode) {
   fs.writeFileSync(path.join(workspace, ".ruhui", "hooks.json"), `${JSON.stringify({
     hooks: [{ event: "PreToolUse", command: ["node", ".ruhui/hook.mjs", ".ruhui/hook-log.txt", mode] }],
