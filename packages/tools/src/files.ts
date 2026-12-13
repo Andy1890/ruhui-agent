@@ -37,6 +37,8 @@ export function createFileHandlers(input: {
   files: WorkspaceFiles;
   turn: FileTurn;
   resolve: (requested: string) => ResolvedPath;
+  readExact?: (requested: string) => { absolutePath: string; label: string } | null;
+  notice?: (relativePath: string, action: "read" | "write") => string;
 }): Partial<Record<string, ToolHandler>> {
   return {
     read_file: (call) => readFile(input, call.arguments),
@@ -52,28 +54,36 @@ function readFile(input: HandlerInput, args: Record<string, unknown>): ToolResul
   if (!requested) {
     return failure("read_file 缺少 path。文件未被读取。");
   }
+  const exact = input.readExact?.(requested) ?? null;
+  if (exact) {
+    return finishRead(input, exact.absolutePath, exact.label);
+  }
   const resolved = input.resolve(requested);
   if (!resolved.allowed) {
     return rejectPath("读取", requested, resolved.reason);
   }
-  const read = readInside(input, resolved.absolutePath);
+  return finishRead(input, resolved.absolutePath, resolved.relativePath);
+}
+
+function finishRead(input: HandlerInput, absolutePath: string, label: string): ToolResult {
+  const read = readInside(input, absolutePath);
   if (read.kind === "missing") {
-    return failure(`文件不存在：${resolved.relativePath}。`);
+    return failure(`文件不存在：${label}。`);
   }
   if (read.kind === "directory") {
-    return failure(`这是目录：${resolved.relativePath}。请改用 list_dir。`);
+    return failure(`这是目录：${label}。请改用 list_dir。`);
   }
   if (read.kind === "binary") {
-    return failure(`文件不是文本：${resolved.relativePath}。`);
+    return failure(`文件不是文本：${label}。`);
   }
   if (read.kind === "unavailable") {
-    return failure(`无法读取：${resolved.relativePath}。`);
+    return failure(`无法读取：${label}。`);
   }
   if (read.kind === "file") {
-    input.turn.revisions.set(resolved.relativePath, contentRevision(read.text));
-    return ok(presentText(read.text, utf8ByteLength(read.text)).text);
+    input.turn.revisions.set(label, contentRevision(read.text));
+    return ok(annotate(input, label, "read", presentText(read.text, utf8ByteLength(read.text)).text));
   }
-  return ok(presentText(read.text, read.bytes).text);
+  return ok(annotate(input, label, "read", presentText(read.text, read.bytes).text));
 }
 
 function writeFile(input: HandlerInput, args: Record<string, unknown>): ToolResult {
@@ -91,7 +101,7 @@ function writeFile(input: HandlerInput, args: Record<string, unknown>): ToolResu
   } catch {
     return failure("文件写入失败。文件未被写入。");
   }
-  return written(resolved.relativePath, `已写入 ${resolved.relativePath}`);
+  return written(resolved.relativePath, annotate(input, resolved.relativePath, "write", `已写入 ${resolved.relativePath}`));
 }
 
 function editFile(input: HandlerInput, args: Record<string, unknown>): ToolResult {
@@ -133,7 +143,7 @@ function editFile(input: HandlerInput, args: Record<string, unknown>): ToolResul
     return failure("文件写入失败。文件未被写入。");
   }
   input.turn.revisions.set(resolved.relativePath, contentRevision(next));
-  return written(resolved.relativePath, `已替换 ${resolved.relativePath}`);
+  return written(resolved.relativePath, annotate(input, resolved.relativePath, "write", `已替换 ${resolved.relativePath}`));
 }
 
 function listDir(input: HandlerInput, args: Record<string, unknown>): ToolResult {
@@ -237,7 +247,17 @@ type HandlerInput = {
   files: WorkspaceFiles;
   turn: FileTurn;
   resolve: (requested: string) => ResolvedPath;
+  readExact?: (requested: string) => { absolutePath: string; label: string } | null;
+  notice?: (relativePath: string, action: "read" | "write") => string;
 };
+
+function annotate(input: HandlerInput, relativePath: string, action: "read" | "write", text: string): string {
+  const note = input.notice?.(relativePath, action) ?? "";
+  if (note === "") {
+    return text;
+  }
+  return `${text}\n路径规则：\n${note}`;
+}
 
 function readInside(input: HandlerInput, absolutePath: string): ReadOutcome {
   try {

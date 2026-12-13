@@ -25,6 +25,9 @@ test("用法错误返回 2，四种模式都可以显式选择", () => {
   assert.equal(parseCommand(["--help"]).text.includes("也不会改成 full"), true);
   assert.equal(parseCommand(["--help"]).text.includes("y、n 或 session"), true);
   assert.equal(parseCommand(["run", "--mode", "workspace-write", "阅读笔记"]).kind, "run");
+  assert.deepEqual(parseCommand(["run", "--skill", "notes", "--skill", "review", "阅读笔记"]).skills, ["notes", "review"]);
+  assert.equal(parseCommand(["run", "--skill", "../secret", "阅读笔记"]).exitCode, 2);
+  assert.equal(parseCommand(["--help"]).text.includes("--skill 名称"), true);
   assert.deepEqual(resolveMode({}), { ok: true, mode: "plan" });
   assert.deepEqual(resolveMode({ project: "workspace-write" }), { ok: true, mode: "plan" });
   assert.deepEqual(resolveMode({ project: "full" }), { ok: true, mode: "plan" });

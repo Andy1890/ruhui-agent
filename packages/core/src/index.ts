@@ -1,6 +1,7 @@
 export const packageName = "pub.rh.agent.core";
 
-export { assembleContext, discoverInstructions, maxInstructionBytes, type ContextPlanStep, type ContextTool, type InstructionFile, type InstructionSource } from "./context.js";
+export { assembleContext, discoverInstructions, maxInstructionBytes, type ContextPlanStep, type ContextTool, type InstructionFile, type InstructionSource, type RuleIndexEntry, type SkillIndexEntry } from "./context.js";
+export { discoverGuidance, guidancePath, presentGuidance, ruleMatchesPath, type Guidance, type RuleRecord, type SkillRecord, type SkillWhen } from "./guidance.js";
 export { budgetReached, parseBudget, parseConsumed, type Budget, type Consumed } from "./budget.js";
 export { parseRolloutEvent, type RolloutEvent, type RolloutEventType } from "./event.js";
 export { openRollout, readRollout, redactJson, type RolloutHandle, type RolloutRead, type SessionFiles } from "./rollout.js";

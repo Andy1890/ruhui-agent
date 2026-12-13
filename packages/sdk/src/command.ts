@@ -4,7 +4,7 @@ export const fullModeNote = "full 不关闭路径监禁，也不关闭危险命�
 
 export const usageText = [
   "用法：",
-  "ruhui run [--mode plan|default|workspace-write|full] [--max-tool-calls N] \"<任务>\"",
+  "ruhui run [--mode plan|default|workspace-write|full] [--max-tool-calls N] [--skill 名称] \"<任务>\"",
   "ruhui resume <sessionId>",
   "ruhui doctor",
   "",
@@ -23,7 +23,7 @@ export type SessionMode = (typeof sessionModes)[number];
 export type CliCommand =
   | { kind: "usage"; exitCode: 2; text: string }
   | { kind: "doctor"; mode?: SessionMode }
-  | { kind: "run"; mode?: SessionMode; task: string; sessionId?: string; maxToolCalls?: number }
+  | { kind: "run"; mode?: SessionMode; task: string; sessionId?: string; maxToolCalls?: number; skills: string[] }
   | { kind: "resume"; sessionId: string };
 
 export type ShownTool = {
@@ -221,7 +221,7 @@ function parseDoctor(argv: readonly string[]): CliCommand {
 }
 
 function parseRun(argv: readonly string[]): CliCommand {
-  const read = readOptions(argv, { mode: true, budget: true, session: true });
+  const read = readOptions(argv, { mode: true, budget: true, session: true, skill: true });
   if (!read.ok) {
     return usage(read.text);
   }
@@ -234,6 +234,7 @@ function parseRun(argv: readonly string[]): CliCommand {
     task: read.positionals[0],
     sessionId: read.session,
     maxToolCalls: read.maxToolCalls,
+    skills: read.skills,
   };
 }
 
@@ -248,13 +249,14 @@ function parseResume(argv: readonly string[]): CliCommand {
   return { kind: "resume", sessionId: read.positionals[0] };
 }
 
-function readOptions(argv: readonly string[], allow: { mode: boolean; budget: boolean; session: boolean }):
-  | { ok: true; positionals: string[]; mode?: SessionMode; maxToolCalls?: number; session?: string }
+function readOptions(argv: readonly string[], allow: { mode: boolean; budget: boolean; session: boolean; skill?: boolean }):
+  | { ok: true; positionals: string[]; mode?: SessionMode; maxToolCalls?: number; session?: string; skills: string[] }
   | { ok: false; text?: string } {
   const positionals: string[] = [];
   let mode: SessionMode | undefined;
   let maxToolCalls: number | undefined;
   let session: string | undefined;
+  const skills: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (!token.startsWith("--")) {
@@ -293,9 +295,16 @@ function readOptions(argv: readonly string[], allow: { mode: boolean; budget: bo
       session = value;
       continue;
     }
+    if (name === "skill" && allow.skill) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)) {
+        return { ok: false, text: "技能名称必须是字母、数字、下划线或连字符。" };
+      }
+      skills.push(value);
+      continue;
+    }
     return { ok: false };
   }
-  return { ok: true, positionals, mode, maxToolCalls, session };
+  return { ok: true, positionals, mode, maxToolCalls, session, skills };
 }
 
 function readMode(value: string | undefined): { ok: true; mode?: SessionMode } | { ok: false; text: string } {

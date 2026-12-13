@@ -4,7 +4,7 @@ import { containPath } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
 import { createFileHandlers } from "./dist/index.js";
 
-export function nodeFileTools(workspaceRoot, turn = { revisions: new Map() }) {
+export function nodeFileTools(workspaceRoot, turn = { revisions: new Map() }, extras = {}) {
   const look = nodePathLook();
   return {
     turn,
@@ -14,6 +14,8 @@ export function nodeFileTools(workspaceRoot, turn = { revisions: new Map() }) {
       resolve(requested) {
         return containPath(workspaceRoot, requested, look);
       },
+      readExact: extras.readExact,
+      notice: extras.notice,
     }),
   };
 }

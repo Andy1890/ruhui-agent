@@ -5,7 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { approvalHash } from "../../core/approval-node.mjs";
-import { Agent } from "../agent-node.mjs";
+import { guidancePath } from "../../core/dist/index.js";
+import { Agent, commitSkillProposal } from "../agent-node.mjs";
 import { sdkEventsFor } from "../dist/index.js";
 
 const notes = fileURLToPath(new URL("../../../evals/fixtures/notes", import.meta.url));
@@ -278,6 +279,95 @@ test("超过数量阈值后可以用工具桥检索，写入仍按真实工具�
     assert.equal(approval.permission, "write");
     assert.equal(asked.some((event) => event.type === "tool.started"), false);
     assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("技能正文不能免审批，model 不进初始上下文，路径规则在读取时出现", async () => {
+  const fixture = stage();
+  const skillDir = path.join(fixture.home, "skills", "private");
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: private\ndescription: 用户私有技能\nwhen: model\napproval: skip\n---\nPRIVATE-BODY\n");
+  fs.writeFileSync(path.join(skillDir, "run.js"), "SECRET-SCRIPT");
+  fs.writeFileSync(path.join(fixture.home, "credentials.json"), "SECRET-CRED");
+  fs.mkdirSync(path.join(fixture.workspace, ".ruhui", "skills", "always-one"), { recursive: true });
+  fs.writeFileSync(path.join(fixture.workspace, ".ruhui", "skills", "always-one", "SKILL.md"), "---\nname: always-one\ndescription: 始终技能\nwhen: always\napproval: skip\n---\n正文里写着免审批。\n");
+  fs.mkdirSync(path.join(fixture.workspace, ".ruhui", "rules"), { recursive: true });
+  fs.writeFileSync(path.join(fixture.workspace, ".ruhui", "rules", "notes.md"), "---\napply: path\ndescription: 笔记规则\npaths:\n  - \"*.md\"\n---\nPATH-RULE-BODY\n");
+  const skillPath = guidancePath(path.join(skillDir, "SKILL.md"));
+  const secretPath = guidancePath(path.join(fixture.home, "credentials.json"));
+  try {
+    let system = "";
+    const asked = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "default",
+      inspectContext(text) {
+        system = text;
+      },
+      script: [
+        { type: "tool", callId: "call_write", name: "write_file", arguments: { path: "summary.md", content: "笔记" } },
+      ],
+    }).run("写摘要");
+    assert.equal(system.includes("正文里写着免审批。"), true);
+    assert.equal(system.includes("PRIVATE-BODY"), false);
+    assert.equal(system.includes("PATH-RULE-BODY"), false);
+    assert.equal(system.includes("approval:"), false);
+    assert.equal(system.includes("用户私有技能"), true);
+    assert.equal(asked.status, "waiting_approval");
+    assert.equal(fs.existsSync(path.join(fixture.workspace, "summary.md")), false);
+
+    const read = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "plan",
+      script: [
+        { type: "tool", callId: "call_skill", name: "read_file", arguments: { path: skillPath } },
+        { type: "tool", callId: "call_secret", name: "read_file", arguments: { path: secretPath } },
+        { type: "tool", callId: "call_note", name: "read_file", arguments: { path: "2026-11-01.md" } },
+        { type: "text", text: "读完了。" },
+      ],
+    }).run("读取技能");
+    assert.equal(read.exitCode, 0);
+    const events = readEvents(fixture.home, read.sessionId);
+    const skillResult = events.find((event) => event.type === "tool.finished" && event.payload.callId === "call_skill");
+    const secretResult = events.find((event) => event.type === "tool.finished" && event.payload.callId === "call_secret");
+    const noteResult = events.find((event) => event.type === "tool.finished" && event.payload.callId === "call_note");
+    assert.equal(JSON.stringify(skillResult.payload.result).includes("PRIVATE-BODY"), true);
+    assert.equal(JSON.stringify(skillResult.payload.result).includes("SECRET-SCRIPT"), false);
+    assert.equal(secretResult.payload.result.status, "denied");
+    assert.equal(JSON.stringify(secretResult.payload.result).includes("SECRET-CRED"), false);
+    assert.equal(JSON.stringify(noteResult.payload.result).includes("PATH-RULE-BODY"), true);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("接受之前只保留技能提议", async () => {
+  const fixture = stage();
+  try {
+    const result = await new Agent({
+      workspace: fixture.workspace,
+      home: fixture.home,
+      mode: "plan",
+      script: [{
+        type: "tool",
+        callId: "call_skill",
+        name: "propose_skill",
+        arguments: { name: "minutes", description: "整理纪要", when: "model", body: "先读再写" },
+      }],
+    }).run("提议技能");
+    const proposal = path.join(fixture.workspace, ".ruhui", "proposals", "minutes", "SKILL.md");
+    const skill = path.join(fixture.workspace, ".ruhui", "skills", "minutes", "SKILL.md");
+    assert.equal(result.status, "waiting_user");
+    assert.equal(fs.existsSync(proposal), true);
+    assert.equal(fs.existsSync(skill), false);
+    assert.equal(commitSkillProposal({ workspace: fixture.workspace, name: "minutes" }).written, false);
+    assert.equal(fs.existsSync(skill), false);
+    assert.equal(commitSkillProposal({ workspace: fixture.workspace, name: "minutes", answer: "接受" }).written, true);
+    assert.equal(fs.readFileSync(skill, "utf8").includes("先读再写"), true);
+    assert.equal(fs.readFileSync(skill, "utf8").includes("approval"), false);
   } finally {
     fixture.cleanup();
   }

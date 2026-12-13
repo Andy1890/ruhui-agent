@@ -13,6 +13,22 @@ export type InstructionSource = {
 export type InstructionFile = {
   path: string;
   text: string;
+  kind?: "instruction" | "rule" | "skill";
+};
+
+export type SkillIndexEntry = {
+  name: string;
+  description: string;
+  path: string;
+  when: string;
+};
+
+export type RuleIndexEntry = {
+  name: string;
+  description: string;
+  path: string;
+  apply: string;
+  paths: readonly string[];
 };
 
 export type ContextTool = {
@@ -57,21 +73,42 @@ export function assembleContext(input: {
   network: boolean;
   sandbox: string;
   instructions: readonly InstructionFile[];
+  always?: readonly InstructionFile[];
+  skillIndex?: readonly SkillIndexEntry[];
+  ruleIndex?: readonly RuleIndexEntry[];
   tools: readonly ContextTool[];
   plan?: readonly ContextPlanStep[];
   budget?: { toolCalls?: number; maxToolCalls?: number };
   userText: string;
 }): { system: string; user: string } {
-  const clipped = clipInstructions(input.instructions);
+  const clipped = clipInstructions([...input.instructions, ...(input.always ?? [])]);
   const snapshot = [
     `环境：操作系统 ${input.os}；工作区 ${input.workspaceRoot}；日期 ${input.date}；网络${input.network ? "开启" : "关闭"}；沙箱 ${input.sandbox}。`,
   ];
   if (clipped.originalBytes > clipped.keptBytes) {
     snapshot.push(`指令文件已截断：原始 ${clipped.originalBytes} 字节，保留 ${clipped.keptBytes} 字节。`);
   }
+  const instructionFiles = clipped.files.filter((file) => (file.kind ?? "instruction") === "instruction");
+  const ruleFiles = clipped.files.filter((file) => file.kind === "rule");
+  const skillFiles = clipped.files.filter((file) => file.kind === "skill");
   const parts = [baseInstructions, capability(input.profile), snapshot.join("\n")];
-  if (clipped.files.length > 0) {
-    parts.push(`项目指令：\n${clipped.files.map((file) => `${file.path}\n${file.text}`).join("\n")}`);
+  if (instructionFiles.length > 0) {
+    parts.push(`项目指令：\n${formatListed(instructionFiles)}`);
+  }
+  if (ruleFiles.length > 0) {
+    parts.push(`规则：\n${formatListed(ruleFiles)}`);
+  }
+  if (skillFiles.length > 0) {
+    parts.push(`技能正文：\n${formatListed(skillFiles)}`);
+  }
+  if (input.skillIndex && input.skillIndex.length > 0) {
+    parts.push(`技能：\n${input.skillIndex.map((skill) => `${skill.name}：${skill.description}\n  生效 ${skill.when}\n  路径 ${skill.path}`).join("\n")}`);
+  }
+  if (input.ruleIndex && input.ruleIndex.length > 0) {
+    parts.push(`规则索引：\n${input.ruleIndex.map((rule) => {
+      const match = rule.apply === "path" && rule.paths.length > 0 ? `\n  匹配 ${rule.paths.join("、")}` : "";
+      return `${rule.name}：${rule.description}\n  生效 ${rule.apply}\n  路径 ${rule.path}${match}`;
+    }).join("\n")}`);
   }
   if (input.tools.length > 0) {
     parts.push(`工具：\n${input.tools.map((tool) => `${tool.name}：${tool.description}\n${tool.schema}`).join("\n")}`);
@@ -83,6 +120,10 @@ export function assembleContext(input: {
     parts.push(`预算：工具调用 ${input.budget.toolCalls ?? 0}/${input.budget.maxToolCalls}。`);
   }
   return { system: parts.join("\n"), user: input.userText };
+}
+
+function formatListed(files: readonly InstructionFile[]): string {
+  return files.map((file) => `${file.path}\n${file.text}`).join("\n");
 }
 
 function capability(profile: ModelProfile): string {
@@ -107,7 +148,7 @@ function clipInstructions(files: readonly InstructionFile[]): { files: Instructi
       continue;
     }
     const text = sliceToBytes(file.text, room);
-    kept.push({ path: file.path, text });
+    kept.push({ path: file.path, text, kind: file.kind });
     keptBytes += utf8ByteLength(text);
   }
   return { files: kept, originalBytes, keptBytes };

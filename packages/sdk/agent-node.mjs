@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadSchema, validateConfig } from "../../scripts/architecture/validate-config.mjs";
 import { approvalHash } from "../core/approval-node.mjs";
-import { assembleContext, createSession, createTurn, canonical, discoverInstructions, openRollout, runLoop } from "../core/dist/index.js";
+import { assembleContext, createSession, createTurn, canonical, discoverGuidance, discoverInstructions, guidancePath, openRollout, presentGuidance, ruleMatchesPath, runLoop } from "../core/dist/index.js";
 import { nodeInstructionSource } from "../core/context-node.mjs";
 import { nodeProcessAlive, nodeSessionFiles } from "../core/rollout-node.mjs";
 import { createScriptedProvider } from "../providers/dist/index.js";
@@ -12,7 +12,7 @@ import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
 import { containPath, sandboxBackend } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
 import { connectHub } from "../mcp/hub-node.mjs";
-import { bridgeTools, createBridgeHandlers, createPlanHandlers, executeToolBatch, findRegisteredTool, mergeBridgeLimits, mergeMode, phase0Tools, presentTools, resolveDeferredCall } from "../tools/dist/index.js";
+import { bridgeTools, createBridgeHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, mergeBridgeLimits, mergeMode, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall } from "../tools/dist/index.js";
 import { nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
 import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
@@ -118,6 +118,7 @@ async function runTask(command, io) {
       catalog: hub.tools,
       callMcp: hub.call.bind(hub),
       bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
+      namedSkills: command.skills ?? [],
     });
     return withWarnings(rendered, hub.warnings);
   } finally {
@@ -230,6 +231,14 @@ async function executeTurn(input) {
     : null;
   const rollout = { ok: true, handle: printer ? transcriptRollout(opened.handle, printer) : observeRollout(opened.handle, input.onEvent) };
   try {
+    const guidance = discoverGuidance({
+      home: input.io.home,
+      workspace: input.workspace,
+      source: input.io.source,
+      namedSkills: input.namedSkills ?? [],
+    });
+    const presented = presentGuidance(guidance);
+    const registeredTools = [...phase0Tools, proposeSkillTool, ...(input.catalog ?? [])];
     const assembled = assembleContext({
       profile: input.provider.profile,
       os: process.platform === "win32" ? "windows" : process.platform,
@@ -242,7 +251,10 @@ async function executeTurn(input) {
         cwd: input.workspace,
         source: input.io.source,
       }).files,
-      tools: presentTools([...phase0Tools, ...(input.catalog ?? [])], {
+      always: presented.always,
+      skillIndex: presented.skillIndex,
+      ruleIndex: presented.ruleIndex,
+      tools: presentTools(registeredTools, {
         contextWindow: input.provider.profile.contextWindow,
         maxCount: input.bridgeLimits?.maxCount ?? 40,
         maxSchemaPercent: input.bridgeLimits?.maxSchemaPercent ?? 10,
@@ -251,10 +263,13 @@ async function executeTurn(input) {
       budget: input.budget.maxToolCalls === undefined ? undefined : { toolCalls: 0, maxToolCalls: input.budget.maxToolCalls },
       userText: input.task,
     });
+    if (typeof input.inspectContext === "function") {
+      input.inspectContext(assembled.system);
+    }
     const result = await runLoop({
       turn: turn.value,
       provider: input.provider,
-      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized),
+      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance),
       rollout: rollout.handle,
       signal: input.io.signal,
       now: timestamp,
@@ -541,6 +556,8 @@ async function runObserved(options, task, onEvent) {
     catalog: hub.tools,
     callMcp: hub.call.bind(hub),
     bridgeLimits: mergeBridgeLimits(configs.user, configs.project),
+    namedSkills: options.skills ?? [],
+    inspectContext: options.inspectContext,
   });
   if (rendered.stderr) {
     throw new Error(rendered.stderr.trim());
@@ -633,19 +650,34 @@ function approvalRequest(call, hash, catalog) {
   };
 }
 
-function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, callMcp, authorized) {
+function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance) {
   const plan = { steps: [] };
-  const files = nodeFileTools(workspace);
+  const readable = presentGuidance(guidance ?? { skills: [], rules: [] }).readable;
+  const files = nodeFileTools(workspace, undefined, {
+    readExact(requested) {
+      const wanted = guidancePath(requested);
+      const hit = readable.find((item) => guidancePath(item.path) === wanted);
+      return hit ? { absolutePath: hit.path, label: hit.path } : null;
+    },
+    notice(relativePath, action) {
+      if (action !== "read" && action !== "write") {
+        return "";
+      }
+      const hits = (guidance?.rules ?? []).filter((rule) => rule.apply === "path" && ruleMatchesPath(relativePath, rule.paths));
+      return hits.map((rule) => `${rule.path}\n${rule.body}`).join("\n");
+    },
+  });
   const commands = nodeCommandTools(workspace);
-  const registered = [...phase0Tools, ...catalog];
+  const registered = [...phase0Tools, proposeSkillTool, ...catalog];
   const handlers = {
     ...files.handlers,
     ...commands.handlers,
     ...createPlanHandlers({ plan }),
+    ...createSkillHandlers({ writeProposal: (name, text) => writeProposal(workspace, name, text) }),
     ...mcpHandlers(catalog, callMcp),
     ...createBridgeHandlers({ tools: registered, authorized }),
   };
-  const lookup = [...catalog, ...bridgeTools];
+  const lookup = [proposeSkillTool, ...catalog, ...bridgeTools];
   const look = nodePathLook();
   const resolve = (requested) => containPath(workspace, requested, look);
   const keys = new Set(priorKeys);
@@ -708,6 +740,38 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, c
       return outcome.result;
     },
   };
+}
+
+export function commitSkillProposal(input) {
+  const decision = interpretSkillAnswer(input?.answer);
+  if (!input || typeof input.workspace !== "string" || !isSkillName(input.name ?? "")) {
+    return { written: false, decision };
+  }
+  if (decision !== "accept") {
+    return { written: false, decision };
+  }
+  const proposal = containedSkillPath(input.workspace, ".ruhui", "proposals", input.name, "SKILL.md");
+  const destination = containedSkillPath(input.workspace, ".ruhui", "skills", input.name, "SKILL.md");
+  if (!proposal || !destination || !fs.existsSync(proposal)) {
+    return { written: false, decision };
+  }
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, fs.readFileSync(proposal, "utf8"), "utf8");
+  return { written: true, decision };
+}
+
+function writeProposal(workspace, name, text) {
+  const destination = containedSkillPath(workspace, ".ruhui", "proposals", name, "SKILL.md");
+  if (!destination) {
+    throw new Error("提议路径越出工作区。");
+  }
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, text, "utf8");
+}
+
+function containedSkillPath(workspace, ...parts) {
+  const resolved = containPath(workspace, parts.join("/"), nodePathLook());
+  return resolved.allowed ? resolved.absolutePath : null;
 }
 
 function bridgeError(hint) {

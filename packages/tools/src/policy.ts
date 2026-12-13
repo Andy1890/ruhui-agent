@@ -46,6 +46,7 @@ const planAllowed = new Set([
   "tool_search",
   "tool_describe",
   "tool_call",
+  "propose_skill",
 ]);
 const modeText = "模式必须是 plan、default、workspace-write 或 full。";
 
