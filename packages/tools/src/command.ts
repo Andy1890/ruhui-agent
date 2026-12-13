@@ -11,6 +11,7 @@ export type CommandRequest = {
   args: readonly string[];
   cwd: string;
   timeoutMs: number;
+  stdin?: string;
 };
 
 export type CommandOutput =
@@ -119,6 +120,10 @@ function parseInvocation(args: Record<string, unknown>): { ok: true; shell: Shel
     return { ok: false, hint: `shell 为 ${shell} 时，请把完整脚本作为单独参数。命令未执行。` };
   }
   return { ok: true, shell, args: list };
+}
+
+export function directCommand(args: readonly string[], cwd: string, timeoutMs: number, stdin: string): CommandRequest {
+  return { file: args[0] ?? "", args: args.slice(1), cwd, timeoutMs, stdin };
 }
 
 function spawnRequest(shell: ShellName, args: readonly string[], cwd: string, timeoutMs: number): CommandRequest {

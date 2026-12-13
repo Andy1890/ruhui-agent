@@ -19,7 +19,7 @@ export function nodeCommandTools(workspaceRoot, options = {}) {
   };
 }
 
-function nodeCommandRunner() {
+export function nodeCommandRunner() {
   return {
     run(request) {
       return new Promise((resolve) => {
@@ -42,8 +42,11 @@ function nodeCommandRunner() {
             shell: false,
             cwd: request.cwd,
             windowsHide: true,
-            stdio: ["ignore", "pipe", "pipe"],
+            stdio: [request.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
           });
+          if (request.stdin !== undefined && child.stdin) {
+            child.stdin.end(request.stdin);
+          }
         } catch {
           finish({ kind: "failed" });
           return;

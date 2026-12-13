@@ -83,6 +83,7 @@ export async function runLoop(input: {
   instructions?: string;
   context?: { system: string };
   approve?: (request: ApprovalRequest) => Promise<ApprovalAnswer | undefined> | ApprovalAnswer | undefined;
+  observe?: { preCompact?: () => Promise<void> | void };
 }): Promise<LoopResult> {
   const turn = input.turn;
   const signal = input.signal ?? { aborted: false };
@@ -350,7 +351,15 @@ export async function runLoop(input: {
         failureKey = "";
         failureCount = 0;
       }
-      messages.push({ role: "tool", callId: call.callId, text: observedText(result, call.callId) });
+      const observed = observedText(result, call.callId);
+      if (observed.compacted && input.observe?.preCompact) {
+        try {
+          await input.observe.preCompact();
+        } catch {
+          // 压缩钩子失败时仍保留用户消息，也不因此放行工具。
+        }
+      }
+      messages.push({ role: "tool", callId: call.callId, text: observed.text });
       if (result.status === "needs_approval") {
         const asked = append("user.requested", { callId: call.callId, question: questionFor(call, result) });
         if (!asked.ok) {
@@ -431,25 +440,37 @@ function questionFor(call: ToolCallRequest, result: ToolResult): string {
   return fromContent ? fromContent.text : "需要回答";
 }
 
-function observedText(result: ToolResult, callId: string): string {
+function observedText(result: ToolResult, callId: string): { text: string; compacted: boolean } {
+  let compacted = false;
   const blocks = result.content
-    .map((block, index) => referenceFor(block, callId, index, result.content.length))
+    .map((block, index) => {
+      const piece = referenceFor(block, callId, index, result.content.length);
+      if (piece.compacted) {
+        compacted = true;
+      }
+      return piece.text;
+    })
     .filter((text) => text !== "");
   const hint = result.correctiveHint && !blocks.includes(result.correctiveHint) ? result.correctiveHint : "";
   const body = [...blocks, hint].filter((text) => text !== "").join("\n");
-  return body === "" ? result.status : `${result.status}\n${body}`;
+  return { text: body === "" ? result.status : `${result.status}\n${body}`, compacted };
 }
 
-function referenceFor(block: ToolResult["content"][number], callId: string, index: number, count: number): string {
+function referenceFor(
+  block: ToolResult["content"][number],
+  callId: string,
+  index: number,
+  count: number,
+): { text: string; compacted: boolean } {
   if ("storedAt" in block) {
-    return spillNote(block.bytes, block.storedAt);
+    return { text: spillNote(block.bytes, block.storedAt), compacted: true };
   }
   const bytes = utf8ByteLength(block.text);
   if (bytes > maxInlineToolTextBytes) {
     const suffix = count === 1 ? "" : `-${index}`;
-    return spillNote(bytes, `blobs/${callId}${suffix}.txt`);
+    return { text: spillNote(bytes, `blobs/${callId}${suffix}.txt`), compacted: true };
   }
-  return block.text;
+  return { text: block.text, compacted: false };
 }
 
 function spillNote(bytes: number, storedAt: string): string {

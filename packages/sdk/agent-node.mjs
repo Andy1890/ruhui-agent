@@ -12,8 +12,8 @@ import { nodeOpenAIProvider } from "../providers/openai-node.mjs";
 import { containPath, sandboxBackend } from "../sandbox/dist/index.js";
 import { nodePathLook } from "../sandbox/path-jail-node.mjs";
 import { connectHub } from "../mcp/hub-node.mjs";
-import { bridgeTools, createBridgeHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, mergeBridgeLimits, mergeMode, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall } from "../tools/dist/index.js";
-import { nodeCommandTools } from "../tools/command-node.mjs";
+import { bridgeTools, createBridgeHandlers, createPlanHandlers, createSkillHandlers, executeToolBatch, findRegisteredTool, interpretSkillAnswer, isSkillName, mergeBridgeLimits, mergeMode, parseHooksConfig, phase0Tools, presentTools, proposeSkillTool, resolveDeferredCall, runHookEvent, runPreToolUse } from "../tools/dist/index.js";
+import { nodeCommandRunner, nodeCommandTools } from "../tools/command-node.mjs";
 import { nodeFileTools } from "../tools/files-node.mjs";
 import { completedWriteKeys, exitCodeFor, renderApprovalPrompt, renderDoctor, renderRun, renderRunClosing, renderRunHeader, renderShownTool, runtimeVersion, sdkEventsFor, skippedWriteResult, writeTarget } from "./dist/index.js";
 
@@ -266,16 +266,34 @@ async function executeTurn(input) {
     if (typeof input.inspectContext === "function") {
       input.inspectContext(assembled.system);
     }
-    const result = await runLoop({
-      turn: turn.value,
-      provider: input.provider,
-      tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance),
-      rollout: rollout.handle,
-      signal: input.io.signal,
-      now: timestamp,
-      context: { system: assembled.system },
-      approve: input.approve,
-    });
+    const loaded = loadHooks(input.io.home, input.workspace, input.io.source);
+    if (!loaded.ok) {
+      return fail(1, loaded.text);
+    }
+    const hookContext = {
+      hooks: loaded.hooks,
+      sessionId: input.sessionId,
+      cwd: input.workspace,
+      runner: nodeCommandRunner(),
+      resolve: (requested) => allowHookPath(input.workspace, input.io.home, requested),
+    };
+    await runHookEvent({ ...hookContext, event: "SessionStart" });
+    let result;
+    try {
+      result = await runLoop({
+        turn: turn.value,
+        provider: input.provider,
+        tools: toolExecutor(input.mode, input.workspace, completedWriteKeys(input.prior), input.io.env, grantsFrom(input.prior), input.catalog ?? [], input.callMcp, input.authorized, guidance, hookContext),
+        rollout: rollout.handle,
+        signal: input.io.signal,
+        now: timestamp,
+        context: { system: assembled.system },
+        approve: input.approve,
+        observe: { preCompact: () => runHookEvent({ ...hookContext, event: "PreCompact" }) },
+      });
+    } finally {
+      await runHookEvent({ ...hookContext, event: "TurnEnd" });
+    }
     if (printer) {
       printer.finish(result.text, result.stop);
       return { exitCode: result.exitCode, stdout: "", stderr: "" };
@@ -650,7 +668,7 @@ function approvalRequest(call, hash, catalog) {
   };
 }
 
-function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance) {
+function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, callMcp, authorized, guidance, hookContext) {
   const plan = { steps: [] };
   const readable = presentGuidance(guidance ?? { skills: [], rules: [] }).readable;
   const files = nodeFileTools(workspace, undefined, {
@@ -685,13 +703,31 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, c
   const abortAfter = typeof env.RUHUI_ABORT_AFTER === "string" ? env.RUHUI_ABORT_AFTER : "";
   const hashOf = (call) => approvalHash(call.name, call.arguments);
   const subjectOf = (call) => resolveDeferredCall(call, registered, authorized);
+  const adjusted = new Map();
+  const prepare = async (call) => {
+    if (adjusted.has(call.callId)) {
+      return { ok: true, call: adjusted.get(call.callId) };
+    }
+    const resolved = subjectOf(call);
+    if (!resolved.ok) {
+      return { ok: false, result: bridgeError(resolved.hint) };
+    }
+    const gated = hookContext
+      ? await runPreToolUse({ ...hookContext, call: resolved.call })
+      : { ok: true, call: resolved.call };
+    if (!gated.ok) {
+      return { ok: false, result: deniedHook(gated.hint) };
+    }
+    adjusted.set(call.callId, gated.call);
+    return { ok: true, call: gated.call };
+  };
   return {
-    classify(call) {
-      const resolved = subjectOf(call);
-      if (!resolved.ok) {
-        return { kind: "deny", result: bridgeError(resolved.hint) };
+    async classify(call) {
+      const prepared = await prepare(call);
+      if (!prepared.ok) {
+        return { kind: "deny", result: prepared.result };
       }
-      const subject = resolved.call;
+      const subject = prepared.call;
       const hash = hashOf(subject);
       return executeToolBatch({
         calls: [subject],
@@ -714,11 +750,11 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, c
       });
     },
     async execute(call, signal, grant) {
-      const resolved = subjectOf(call);
-      if (!resolved.ok) {
-        return bridgeError(resolved.hint);
+      const prepared = await prepare(call);
+      if (!prepared.ok) {
+        return prepared.result;
       }
-      const subject = resolved.call;
+      const subject = prepared.call;
       const target = writeTarget(subject.arguments);
       if (target !== "" && keys.has(`${subject.name}\n${target}`)) {
         return skippedWriteResult(subject.name, target);
@@ -736,6 +772,13 @@ function toolExecutor(mode, workspace, priorKeys, env, sessionGrants, catalog, c
       });
       if (abortAfter !== "" && (call.name === abortAfter || subject.name === abortAfter) && outcome.result.status === "ok") {
         signal.aborted = true;
+      }
+      if (hookContext && outcome.executed) {
+        await runHookEvent({
+          ...hookContext,
+          event: "PostToolUse",
+          payload: { tool: subject.name, arguments: subject.arguments, status: outcome.result.status },
+        });
       }
       return outcome.result;
     },
@@ -772,6 +815,44 @@ function writeProposal(workspace, name, text) {
 function containedSkillPath(workspace, ...parts) {
   const resolved = containPath(workspace, parts.join("/"), nodePathLook());
   return resolved.allowed ? resolved.absolutePath : null;
+}
+
+function allowHookPath(workspace, home, requested) {
+  const look = nodePathLook();
+  const insideWorkspace = containPath(workspace, requested, look);
+  if (insideWorkspace.allowed) {
+    return insideWorkspace;
+  }
+  const insideUserHooks = containPath(path.join(home, "hooks"), requested, look);
+  return insideUserHooks.allowed ? insideUserHooks : insideWorkspace;
+}
+
+function loadHooks(home, workspace, source) {
+  const user = readHookFile(source, path.join(home, "hooks.json"), "user");
+  if (!user.ok) {
+    return user;
+  }
+  const project = readHookFile(source, path.join(workspace, ".ruhui", "hooks.json"), "project");
+  if (!project.ok) {
+    return project;
+  }
+  return { ok: true, hooks: [...user.hooks, ...project.hooks] };
+}
+
+function readHookFile(source, file, origin) {
+  const text = source.read(file);
+  if (text === null || text.trim() === "") {
+    return { ok: true, hooks: [] };
+  }
+  const parsed = parseHooksConfig(text, origin);
+  if (!parsed.ok) {
+    return { ok: false, text: parsed.text };
+  }
+  return { ok: true, hooks: parsed.hooks };
+}
+
+function deniedHook(hint) {
+  return { status: "denied", content: [{ type: "text", text: hint }], artifacts: [], sideEffects: [], correctiveHint: hint };
 }
 
 function bridgeError(hint) {

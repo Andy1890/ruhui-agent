@@ -121,6 +121,7 @@ async function run(script, tools, budget = { maxToolCalls: 8 }, extras = {}) {
     now: () => now,
     clock: extras.clock,
     instructions: extras.instructions,
+    observe: extras.observe,
   });
   opened.value.release();
   return { result, requests: model.requests, files, events: eventsOf(files) };
@@ -183,7 +184,8 @@ test("超长工具输出在上下文里换成落盘引用，不调用模型做�
     { type: "tool", callId: "call_huge", name: "read_file", arguments: { path: "big.txt" } },
     { type: "text", text: "已看到引用。" },
   ];
-  const ran = await run(script, tools);
+  let compacted = 0;
+  const ran = await run(script, tools, { maxToolCalls: 8 }, { observe: { preCompact: () => { compacted += 1; } } });
   assert.equal(ran.requests.length, 2);
   const user = "阅读本目录的笔记，生成 summary.md";
   assert.equal(ran.requests[1].messages.some((message) => message.role === "user" && message.text === user), true);
@@ -193,6 +195,7 @@ test("超长工具输出在上下文里换成落盘引用，不调用模型做�
   assert.equal(ran.files.files.get("blobs/call_huge.txt"), huge);
   assert.equal(ran.files.files.get("rollout.jsonl").includes("TAIL-MARKER"), false);
   assert.equal(ran.result.text, "已看到引用。");
+  assert.equal(compacted, 1);
 });
 
 test("工具抛错会回到下一次推理，不穿透出 Loop", async () => {
